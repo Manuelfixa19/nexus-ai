@@ -15,6 +15,10 @@ services:
         value: "1"
       - key: NEXUS_SECRET
         sync: false
+      - key: NEXUS_DEVICE_KEY
+        sync: false
+      - key: NEXUS_DEVICE_TOKEN
+        sync: false
       - key: OPENROUTER_KEY
         sync: false
       - key: OPENROUTER_MODEL

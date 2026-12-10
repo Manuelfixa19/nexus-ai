@@ -141,6 +141,21 @@ liberar o chat:
 Não há e-mail nem recuperação: sem a senha (ou o arquivo baixado), não dá para
 entrar de novo. Trocar o `NEXUS_SECRET` invalida todas as senhas já emitidas.
 
+## Celular no site hospedado (ponte)
+
+O site na nuvem não acessa o `/sdcard` sozinho. Rode a ponte no Termux:
+
+```bash
+pkg install python
+pip install websocket-client requests
+python ~/ponte_termux.py
+```
+
+Depois, em **Configurações → Celular**, informe a chave do dono uma vez e
+escolha o modo. Enquanto a ponte estiver rodando, a IA pode ler, escrever e
+executar comandos no aparelho; se ela cair, as ferramentas param (não caem
+para o servidor). O celular precisa estar ligado e online.
+
 ## Arquivos
 
 ```

@@ -23,6 +23,10 @@ from datetime import timedelta
 from pathlib import Path
 
 import requests
+try:
+    from flask_sock import Sock
+except Exception:  # dependência opcional (só usada na ponte do celular)
+    Sock = None
 from flask import Flask, Response, jsonify, request, send_from_directory, session, stream_with_context
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,6 +35,7 @@ if str(ROOT) not in sys.path:
 
 import agent_tools  # noqa: E402
 from agent_tools import (  # noqa: E402
+    READ_TOOLS,
     TOOL_RULES,
     TOOL_SPECS,
     agent_loop,
@@ -74,6 +79,11 @@ if not AUTH_SECRET:
             file=sys.stderr,
         )
     AUTH_SECRET = secrets.token_hex(32)
+
+# Ponte com o celular (Termux). O celular conecta de dentro pra fora via WSS.
+DEVICE_KEY = os.getenv("NEXUS_DEVICE_KEY", "").strip()   # chave que o dono digita no site
+DEVICE_TOKEN = os.getenv("NEXUS_DEVICE_TOKEN", "").strip()  # token da ponte no Termux
+DEVICE_TIMEOUT = 200
 
 MAX_ATTACHMENTS = 4
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -332,6 +342,8 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),
 )
 
+sock = Sock(app) if Sock is not None else None
+
 # Senha de acesso = 10 dígitos aleatórios + 10 dígitos de assinatura HMAC.
 # Não precisa de banco: qualquer senha válida só pode ter sido emitida pelo
 # servidor, e o segredo (NEXUS_SECRET) mantém isso entre reinícios.
@@ -395,6 +407,169 @@ def _login_failed(ip: str) -> None:
 def _login_succeeded(ip: str) -> None:
     with _lock:
         _login_failures.pop(ip, None)
+
+
+class DeviceBridge:
+    """Mantém a conexão WebSocket com a ponte do celular.
+
+    A ponte conecta de dentro do Termux (saída), então não é preciso abrir
+    porta no roteador. Cada pedido de ferramenta vira um job com id e resposta.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._send_lock = threading.Lock()
+        self._ws = None
+        self._pending: dict[str, dict] = {}
+        self._info: dict = {}
+        self._connected_at = 0.0
+
+    def attach(self, ws) -> None:
+        with self._lock:
+            old = self._ws
+            self._ws = ws
+            self._info = {}
+            self._connected_at = time.time()
+        if old is not None and old is not ws:
+            try:
+                old.close()
+            except Exception:
+                pass
+
+    def detach(self, ws) -> None:
+        with self._lock:
+            if self._ws is ws:
+                self._ws = None
+                self._info = {}
+            pending = list(self._pending.values())
+            self._pending.clear()
+        for box in pending:
+            box["error"] = "O celular desconectou."
+            box["event"].set()
+
+    def set_info(self, msg: dict) -> None:
+        with self._lock:
+            self._info = {
+                k: msg.get(k)
+                for k in ("hostname", "platform", "home", "roots")
+                if msg.get(k) is not None
+            }
+
+    def handle(self, msg: dict) -> None:
+        job_id = msg.get("id")
+        with self._lock:
+            box = self._pending.pop(job_id, None)
+        if box is not None:
+            box["result"] = msg
+            box["event"].set()
+
+    def call(self, tool: str, args: dict, timeout: int = DEVICE_TIMEOUT) -> str:
+        with self._lock:
+            ws = self._ws
+            if ws is None:
+                return "erro: o celular não está conectado. Abra a ponte no Termux."
+            job_id = secrets.token_hex(8)
+            box = {"event": threading.Event(), "result": None, "error": None}
+            self._pending[job_id] = box
+        payload = {"id": job_id, "tool": tool, **args}
+        try:
+            with self._send_lock:
+                ws.send(json.dumps(payload, ensure_ascii=False))
+        except Exception as e:
+            with self._lock:
+                self._pending.pop(job_id, None)
+            return f"erro: não consegui falar com o celular ({e})."
+        if not box["event"].wait(timeout):
+            with self._lock:
+                self._pending.pop(job_id, None)
+            return "erro: o celular demorou demais para responder."
+        if box.get("error"):
+            return "erro: " + str(box["error"])
+        result = box.get("result") or {}
+        if result.get("ok"):
+            return str(result.get("output", ""))
+        return "erro: " + str(result.get("error") or "falha no celular")
+
+    @property
+    def connected(self) -> bool:
+        with self._lock:
+            return self._ws is not None
+
+    def status(self) -> dict:
+        with self._lock:
+            return {
+                "connected": self._ws is not None,
+                "since": self._connected_at,
+                "info": dict(self._info),
+            }
+
+
+device_bridge = DeviceBridge()
+
+
+def is_device_owner() -> bool:
+    if not DEVICE_KEY:
+        return False
+    try:
+        return bool(session.get("device_owner"))
+    except RuntimeError:
+        return False
+
+
+def current_device_mode() -> str:
+    try:
+        mode = session.get("device_mode") or "full"
+    except RuntimeError:
+        mode = "full"
+    return mode if mode in {"off", "read", "full"} else "full"
+
+
+def device_active() -> bool:
+    return bool(is_device_owner() and device_bridge.connected and current_device_mode() != "off")
+
+
+def settings_for_request(settings: dict) -> dict:
+    """Quando o dono está com o celular conectado, as ferramentas passam a
+    valer no celular — inclusive shell/escrita no modo completo. O sandbox do
+    servidor continua limitado pelo modo hospedado."""
+    out = dict(settings)
+    if device_active():
+        out["device_override"] = True
+        out["tools"] = "full" if current_device_mode() == "full" else "read"
+    return out
+
+
+def device_public_status() -> dict:
+    owner = is_device_owner()
+    st = device_bridge.status()
+    return {
+        "enabled": bool(DEVICE_KEY),
+        "owner": owner,
+        "connected": st["connected"],
+        "mode": current_device_mode() if owner else "off",
+        "info": st["info"] if owner else {},
+    }
+
+
+def execute_agent_tool(call: dict, settings: dict) -> str:
+    """Roteia ferramentas para o celular (dono) ou para o sandbox do servidor."""
+    tool = normalize((call or {}).get("tool"))
+    if settings.get("device_override"):
+        if not device_bridge.connected:
+            return "erro: o celular desconectou. Nada foi executado no servidor."
+        mode = current_device_mode()
+        if mode == "full" or (mode == "read" and tool in READ_TOOLS):
+            args = {k: v for k, v in call.items() if k != "tool"}
+            timeout = DEVICE_TIMEOUT if tool == "shell" else 90
+            return device_bridge.call(tool, args, timeout=timeout)
+        return "erro: o acesso ao celular está em modo somente leitura."
+    return run_tool(
+        call,
+        base_dir=effective_workdir(settings),
+        confirmer=None,
+        allow_write=settings["tools"] == "full",
+        allow_outside=settings["allow_storage"],
+    )
 
 
 AUTH_PUBLIC_PATHS = {
@@ -499,10 +674,104 @@ def auth_logout():
     return jsonify({"ok": True})
 
 
+@app.get("/api/device/status")
+def device_status():
+    return jsonify(device_public_status())
+
+
+@app.post("/api/device/claim")
+def device_claim():
+    if not DEVICE_KEY:
+        return jsonify({"error": "A ponte do celular não está configurada neste servidor."}), 400
+    ip = "device:" + _client_ip()
+    if _login_blocked(ip):
+        return jsonify({"error": "Muitas tentativas. Aguarde alguns minutos."}), 429
+    data = request.get_json(silent=True) or {}
+    key = str(data.get("key") or "").strip()
+    if not key or not hmac.compare_digest(key, DEVICE_KEY):
+        _login_failed(ip)
+        return jsonify({"error": "Chave do celular inválida."}), 401
+    _login_succeeded(ip)
+    session["device_owner"] = True
+    session["device_mode"] = "full"
+    return jsonify({"ok": True, **device_public_status()})
+
+
+@app.post("/api/device/mode")
+def device_mode_set():
+    if not is_device_owner():
+        return jsonify({"error": "Sem permissão."}), 403
+    data = request.get_json(silent=True) or {}
+    mode = str(data.get("mode") or "")
+    if mode not in {"off", "read", "full"}:
+        return jsonify({"error": "Modo inválido."}), 400
+    session["device_mode"] = mode
+    return jsonify({"ok": True, **device_public_status()})
+
+
+@app.post("/api/device/forget")
+def device_forget():
+    session.pop("device_owner", None)
+    session.pop("device_mode", None)
+    return jsonify({"ok": True, **device_public_status()})
+
+
+@app.post("/api/device/check")
+def device_check():
+    if not is_device_owner():
+        return jsonify({"error": "Sem permissão."}), 403
+    if not device_bridge.connected:
+        return jsonify({"error": "O celular não está conectado."}), 409
+    output = device_bridge.call("info", {}, timeout=25)
+    return jsonify({"ok": True, "output": truncate(output, 2000)})
+
+
+if sock is not None:
+    @sock.route("/device")
+    def device_ws(ws):
+        token = (
+            request.headers.get("X-Device-Token")
+            or request.args.get("token")
+            or ""
+        ).strip()
+        if not DEVICE_TOKEN or not hmac.compare_digest(token, DEVICE_TOKEN):
+            try:
+                ws.send(json.dumps({"type": "error", "error": "token inválido"}))
+            except Exception:
+                pass
+            return None
+        device_bridge.attach(ws)
+        try:
+            while True:
+                raw = ws.receive()
+                if raw is None:
+                    break
+                try:
+                    msg = json.loads(raw)
+                except Exception:
+                    continue
+                kind = msg.get("type")
+                if kind == "ping":
+                    try:
+                        ws.send('{"type":"pong"}')
+                    except Exception:
+                        break
+                elif kind == "hello":
+                    device_bridge.set_info(msg)
+                elif kind == "pong":
+                    continue
+                elif msg.get("id"):
+                    device_bridge.handle(msg)
+        except Exception:
+            pass
+        finally:
+            device_bridge.detach(ws)
+
+
 @app.get("/api/config")
 def config():
     with _lock:
-        data = dict(_settings)
+        data = settings_for_request(_settings)
     return jsonify({
         "model": data["model"],
         "hasKey": bool(API_KEY),
@@ -514,6 +783,7 @@ def config():
         "allowStorage": data["allow_storage"],
         "env": environment_info(data),
         "capabilities": detect_capabilities(),
+        "device": device_public_status(),
         "toolSpecs": TOOL_SPECS if data["tools"] != "off" else "",
     })
 
@@ -656,29 +926,54 @@ def test_model():
 def build_system_prompt(settings: dict) -> str:
     prompt = settings["system_prompt"]
     if settings["tools"] != "off":
-        wd = effective_workdir(settings)
-        prompt += f"\n\nPasta de trabalho atual: {wd}\n"
-        if settings.get("allow_storage"):
+        device_active = (
+            is_device_owner()
+            and device_bridge.connected
+            and current_device_mode() != "off"
+        )
+        if device_active:
+            info = device_bridge.status().get("info") or {}
+            base = info.get("home") or "/sdcard"
             prompt += (
-                "Você pode acessar arquivos fora da pasta de trabalho (armazenamento), "
-                "desde que o sistema operacional permita.\n"
+                "\n\nVocê está conectado ao CELULAR do usuário por uma ponte. "
+                "As ferramentas de arquivo e shell rodam no Android/Termux, não no servidor.\n"
+                f"Pasta base no celular: {base}\n"
+                "Caminhos úteis: /sdcard, /storage/emulated/0 e a home do Termux.\n"
             )
+            roots = info.get("roots") or []
+            if roots:
+                prompt += "Locais liberados: " + ", ".join(str(r) for r in roots[:8]) + "\n"
+            if current_device_mode() != "full":
+                prompt += "Modo atual: SOMENTE LEITURA (não escreva nem execute comandos).\n"
+            else:
+                prompt += (
+                    "Modo atual: COMPLETO (pode escrever e executar comandos no celular). "
+                    "Evite comandos destrutivos e confirme antes de apagar algo importante.\n"
+                )
         else:
-            prompt += (
-                "O acesso a arquivos fora da pasta de trabalho está BLOQUEADO. "
-                "Use apenas caminhos dentro dela.\n"
-            )
-        caps = detect_capabilities()
-        locs = [f"- {loc['label']}: {loc['path']}" for loc in caps.get("locations", [])]
-        if locs:
-            prompt += "\nLocais do dispositivo que você pode usar:\n" + "\n".join(locs) + "\n"
-        if caps.get("termux_api"):
-            prompt += "Termux:API disponível: " + ", ".join(caps["termux_api"][:10]) + "\n"
-        tools_caps = caps.get("tools") or {}
-        if tools_caps.get("pkg") or tools_caps.get("apt"):
-            prompt += "Você pode instalar pacotes (pkg/apt) quando o modo de ferramentas for completo.\n"
-        if not caps.get("root"):
-            prompt += "Este dispositivo não tem root; não tente usar su/tsu.\n"
+            wd = effective_workdir(settings)
+            prompt += f"\n\nPasta de trabalho atual: {wd}\n"
+            if settings.get("allow_storage"):
+                prompt += (
+                    "Você pode acessar arquivos fora da pasta de trabalho (armazenamento), "
+                    "desde que o sistema operacional permita.\n"
+                )
+            else:
+                prompt += (
+                    "O acesso a arquivos fora da pasta de trabalho está BLOQUEADO. "
+                    "Use apenas caminhos dentro dela.\n"
+                )
+            caps = detect_capabilities()
+            locs = [f"- {loc['label']}: {loc['path']}" for loc in caps.get("locations", [])]
+            if locs:
+                prompt += "\nLocais do dispositivo que você pode usar:\n" + "\n".join(locs) + "\n"
+            if caps.get("termux_api"):
+                prompt += "Termux:API disponível: " + ", ".join(caps["termux_api"][:10]) + "\n"
+            tools_caps = caps.get("tools") or {}
+            if tools_caps.get("pkg") or tools_caps.get("apt"):
+                prompt += "Você pode instalar pacotes (pkg/apt) quando o modo de ferramentas for completo.\n"
+            if not caps.get("root"):
+                prompt += "Este dispositivo não tem root; não tente usar su/tsu.\n"
         prompt += (
             "\nQuando precisar agir no sistema, responda SOMENTE com um bloco JSON neste formato:\n"
             "```tool\n{\"tool\":\"ls\",\"path\":\".\"}\n```\n\n"
@@ -927,13 +1222,7 @@ def stream_chat(messages, settings, model):
         if tool and not started:
             name = normalize(tool.get("tool"))
             yield {"type": "status", "text": f"Executando ferramenta {name}..."}
-            result = run_tool(
-                tool,
-                base_dir=effective_workdir(settings),
-                confirmer=None,
-                allow_write=settings["tools"] == "full",
-                allow_outside=settings["allow_storage"],
-            )
+            result = execute_agent_tool(tool, settings)
             step = {"tool": name, "call": tool, "result": truncate(result, 2500)}
             steps.append(step)
             yield {"type": "step", "step": step}
@@ -971,7 +1260,7 @@ def chat_stream():
         return jsonify({"error": "Mensagem vazia"}), 400
 
     with _lock:
-        settings = dict(_settings)
+        settings = settings_for_request(_settings)
 
     messages = [{"role": "system", "content": build_system_prompt(settings)}]
     for m in history[-20:]:
@@ -1021,7 +1310,7 @@ def chat():
         return jsonify({"error": "Mensagem vazia"}), 400
 
     with _lock:
-        settings = dict(_settings)
+        settings = settings_for_request(_settings)
 
     messages = [{"role": "system", "content": build_system_prompt(settings)}]
     for m in history[-20:]:
@@ -1065,13 +1354,7 @@ def chat():
         return content
 
     def execute(call):
-        return run_tool(
-            call,
-            base_dir=effective_workdir(settings),
-            confirmer=None,
-            allow_write=settings["tools"] == "full",
-            allow_outside=settings["allow_storage"],
-        )
+        return execute_agent_tool(call, settings)
 
     try:
         if settings["tools"] == "off":

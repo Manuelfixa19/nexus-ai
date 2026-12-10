@@ -865,6 +865,20 @@
     .auth-spinner{width:34px;height:34px;border-radius:50%;border:3px solid var(--line-2);border-top-color:var(--accent);animation:authspin .8s linear infinite}
     @keyframes authspin{to{transform:rotate(360deg)}}
     .account-line{color:var(--muted-2);font-size:12px;margin-right:auto}
+
+    /* ===================== CELULAR / PONTE ===================== */
+    .device-box{border:1px solid var(--line-2);border-radius:16px;padding:14px;background:var(--input-bg)}
+    .device-head{display:flex;align-items:center;gap:9px;font-size:14px}
+    .device-dot{width:10px;height:10px;border-radius:50%;background:var(--muted-2);box-shadow:0 0 0 3px transparent;flex:none}
+    .device-dot.on{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 22%,transparent)}
+    .device-dot.warn{background:var(--warn)}
+    .device-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+    .device-actions .btn{flex:1 1 auto;min-width:130px}
+    .device-box .input{margin-top:10px}
+    .device-box .seg{margin-top:10px}
+    .device-check{margin-top:10px;font-size:12px;color:var(--muted);white-space:pre-wrap;word-break:break-word;max-height:165px;overflow:auto;font-family:var(--mono)}
+    .device-check.ok{color:var(--ok)}
+    .device-check.bad{color:var(--bad)}
   </style>
 </head>
 <body>
@@ -1176,6 +1190,44 @@
           </label>
         </div>
 
+        <div class="field" id="deviceField" hidden>
+          <label>Celular (Termux)</label>
+          <div class="device-box">
+            <div class="device-head">
+              <span class="device-dot" id="deviceDot" aria-hidden="true"></span>
+              <b id="deviceStatus">Verificando…</b>
+            </div>
+            <div class="desc" id="deviceDesc">Conecte o celular para a IA ler, escrever e rodar comandos nele.</div>
+
+            <div id="deviceClaimBox">
+              <input class="input" id="deviceKeyInput" type="password" placeholder="Chave do dono (NEXUS_DEVICE_KEY)" autocomplete="off" spellcheck="false" />
+              <div class="device-actions">
+                <button class="btn primary" id="deviceClaimBtn" type="button">Conectar meu celular</button>
+              </div>
+            </div>
+
+            <div id="deviceOwnerBox" hidden>
+              <div class="seg" id="deviceModeSeg" role="group" aria-label="Modo de acesso ao celular">
+                <button type="button" data-device-mode="off">Desligado<small>site usa o servidor</small></button>
+                <button type="button" data-device-mode="read">Leitura<small>só consulta</small></button>
+                <button type="button" data-device-mode="full">Completo<small>arquivos + comandos</small></button>
+              </div>
+              <div class="device-actions">
+                <button class="btn" id="deviceCheckBtn" type="button">Testar conexão</button>
+                <button class="btn" id="deviceForgetBtn" type="button">Desconectar celular</button>
+              </div>
+              <div class="device-check" id="deviceCheckResult" hidden></div>
+              <div class="desc" style="margin-top:10px">
+                No Termux do celular, deixe a ponte rodando:<br>
+                <code>pkg install python &amp;&amp; pip install websocket-client requests</code><br>
+                <code>python ~/ponte_termux.py</code><br>
+                O celular precisa estar ligado, online e com o Termux aberto.
+              </div>
+              <div class="desc" id="deviceInfo" style="margin-top:8px"></div>
+            </div>
+          </div>
+        </div>
+
         <div class="field">
           <label>Locais do dispositivo</label>
           <div class="loc-chips" id="locChips"></div>
@@ -1269,6 +1321,20 @@
     const authErrorEl = document.getElementById('authError');
     const logoutBtn = document.getElementById('logoutBtn');
     const accountLabel = document.getElementById('accountLabel');
+
+    const deviceField = document.getElementById('deviceField');
+    const deviceDot = document.getElementById('deviceDot');
+    const deviceStatus = document.getElementById('deviceStatus');
+    const deviceDesc = document.getElementById('deviceDesc');
+    const deviceClaimBox = document.getElementById('deviceClaimBox');
+    const deviceOwnerBox = document.getElementById('deviceOwnerBox');
+    const deviceKeyInput = document.getElementById('deviceKeyInput');
+    const deviceClaimBtn = document.getElementById('deviceClaimBtn');
+    const deviceModeSeg = document.getElementById('deviceModeSeg');
+    const deviceCheckBtn = document.getElementById('deviceCheckBtn');
+    const deviceForgetBtn = document.getElementById('deviceForgetBtn');
+    const deviceCheckResult = document.getElementById('deviceCheckResult');
+    const deviceInfo = document.getElementById('deviceInfo');
 
     const modal = document.getElementById('settingsModal');
     const closeSettings = document.getElementById('closeSettings');
@@ -2102,6 +2168,7 @@
         if (r.status === 401) { location.reload(); return; }
         const data = await r.json();
         cfg = data;
+        renderDevice(data.device);
         renderEnv(data.env);
         renderCapabilities(data.capabilities);
         modelPill.textContent = (data.model || 'model').split('/').pop().slice(0, 16);
@@ -2399,6 +2466,7 @@
       promptInput.value = data.system_prompt || '';
       promptCount.textContent = promptInput.value.length;
       selectTools(data.tools || 'read');
+      renderDevice(cfg && cfg.device);
       renderEnv(cfg && cfg.env);
       renderCapabilities(data.capabilities || (cfg && cfg.capabilities));
       applyTheme(document.documentElement.getAttribute('data-theme') || 'neon', false);
@@ -2419,6 +2487,120 @@
           : 'Quando desligado, a IA só lê e escreve dentro da pasta de trabalho. Informe acima a pasta que ela pode usar.';
       }
     }
+
+    /* ---------------- celular (ponte) ---------------- */
+    function renderDevice(device) {
+      if (!deviceField) return;
+      const d = device || {};
+      deviceField.hidden = !d.enabled;
+      if (!d.enabled) return;
+      const owner = !!d.owner;
+      deviceClaimBox.hidden = owner;
+      deviceOwnerBox.hidden = !owner;
+      deviceDot.className = 'device-dot' + (d.connected ? ' on' : (owner ? ' warn' : ''));
+      if (!owner) {
+        deviceStatus.textContent = 'Celular ainda não vinculado';
+        deviceDesc.textContent = 'Informe a chave do dono para permitir que a IA use o armazenamento e os comandos deste celular.';
+        return;
+      }
+      deviceStatus.textContent = d.connected ? 'Celular conectado' : 'Celular desconectado';
+      deviceDesc.textContent = d.connected
+        ? 'A IA pode agir no celular conforme o modo escolhido abaixo.'
+        : 'Ligue o celular, abra o Termux e deixe a ponte rodando.';
+      const mode = d.mode || 'off';
+      deviceModeSeg.querySelectorAll('button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.deviceMode === mode);
+      });
+      const info = d.info || {};
+      deviceInfo.textContent = d.connected && info.home
+        ? 'Base: ' + info.home + (info.roots && info.roots.length ? ' • ' + info.roots.join(', ') : '')
+        : '';
+    }
+
+    async function claimDevice() {
+      const key = deviceKeyInput.value.trim();
+      if (!key) { toast('Digite a chave do dono', true); return; }
+      deviceClaimBtn.disabled = true;
+      deviceClaimBtn.textContent = 'Conectando...';
+      try {
+        const r = await fetch('/api/device/claim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || 'chave inválida');
+        deviceKeyInput.value = '';
+        renderDevice(data);
+        toast('Celular vinculado à sua conta');
+        loadConfig();
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        deviceClaimBtn.disabled = false;
+        deviceClaimBtn.textContent = 'Conectar meu celular';
+      }
+    }
+
+    async function setDeviceMode(mode) {
+      try {
+        const r = await fetch('/api/device/mode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || 'erro ao mudar o modo');
+        renderDevice(data);
+        deviceCheckResult.hidden = true;
+        loadConfig();
+      } catch (e) {
+        toast(e.message, true);
+      }
+    }
+
+    async function checkDevice() {
+      deviceCheckBtn.disabled = true;
+      deviceCheckResult.hidden = false;
+      deviceCheckResult.className = 'device-check';
+      deviceCheckResult.textContent = 'Testando o celular...';
+      try {
+        const r = await fetch('/api/device/check', { method: 'POST' });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || 'celular não respondeu');
+        deviceCheckResult.className = 'device-check ok';
+        deviceCheckResult.textContent = data.output || 'Celular respondeu.';
+      } catch (e) {
+        deviceCheckResult.className = 'device-check bad';
+        deviceCheckResult.textContent = e.message;
+      } finally {
+        deviceCheckBtn.disabled = false;
+      }
+    }
+
+    async function forgetDevice() {
+      if (!window.confirm('Desvincular o celular desta conta? A IA deixa de acessar o aparelho.')) return;
+      try {
+        const r = await fetch('/api/device/forget', { method: 'POST' });
+        const data = await r.json().catch(() => ({}));
+        renderDevice(data);
+        deviceCheckResult.hidden = true;
+        loadConfig();
+        toast('Celular desvinculado');
+      } catch (e) {
+        toast('Não consegui desvincular', true);
+      }
+    }
+
+    deviceClaimBtn.addEventListener('click', claimDevice);
+    deviceKeyInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); claimDevice(); }
+    });
+    deviceModeSeg.querySelectorAll('button').forEach((b) => {
+      b.addEventListener('click', () => setDeviceMode(b.dataset.deviceMode));
+    });
+    deviceCheckBtn.addEventListener('click', checkDevice);
+    deviceForgetBtn.addEventListener('click', forgetDevice);
 
     function renderCapabilities(caps) {
       if (!caps) return;

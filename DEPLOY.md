@@ -112,6 +112,45 @@ Detalhes:
 - Sem sessão, as APIs respondem `401`; só `/api/health` e `/api/auth/*` são
   públicas.
 
+## 4c. Ponte do celular (armazenamento e comandos)
+
+O site no Render roda na nuvem e **não enxerga** o `/sdcard` do celular. Para
+dar à IA o mesmo acesso que o Termux, rode uma ponte **dentro do Termux**:
+
+```bash
+pkg install python
+pip install websocket-client requests
+python ~/ponte_termux.py
+```
+
+A ponte abre uma conexão de saída (WebSocket) para
+`wss://SEU-SITE.onrender.com/device`; não é preciso abrir porta no roteador.
+Enquanto ela estiver rodando, o dono pode, em **Configurações → Celular**:
+
+1. informar a **chave do dono** (`NEXUS_DEVICE_KEY`) uma vez por navegador;
+2. escolher **Desligado**, **Leitura** ou **Completo**;
+3. usar **Testar conexão**.
+
+No modo **Completo**, as ferramentas (`ls`, `read`, `write`, `edit`, `shell`,
+`grep`, `find`, `cp`, `mv`, `rm`) rodam no Android/Termux, em `/sdcard` e na
+home. No modo **Leitura**, só consultas. Se a ponte cair, o site **não** usa o
+sandbox do servidor no lugar: a ferramenta devolve erro.
+
+Variáveis:
+
+| Variável | Para que serve |
+| --- | --- |
+| `NEXUS_DEVICE_KEY` | Chave que o dono digita no site. Sem ela, a ponte fica indisponível. |
+| `NEXUS_DEVICE_TOKEN` | Segredo que a ponte usa para conectar. Deve ser igual ao do `~/.nexus-ponte.env` no Termux. |
+
+Segurança:
+
+- Quem tiver a chave do dono vincula o aparelho à **própria conta**; quem não
+  tiver continua no sandbox somente leitura.
+- O token da ponte fica só no servidor e no Termux; nunca vá para o navegador.
+- O celular precisa estar ligado, online e com o Termux rodando.
+- Para parar o acesso, use **Desconectar celular** (ou desligue a ponte).
+
 ## 5. Segurança
 
 Com o login ligado, só quem tem uma senha entra. Ainda assim:
