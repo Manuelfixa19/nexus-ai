@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Testes do projeto NEXUS AI (ferramentas, CLI, servidor e interface).
+
+Uso: python3 test_projeto.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+PORT = 18099
+BASE = f"http://127.0.0.1:{PORT}"
+
+passed = 0
+failed = 0
+skipped = 0
+
+
+def check(name, fn):
+    global passed, failed
+    try:
+        fn()
+        passed += 1
+        print(f"PASS  {name}")
+    except AssertionError as e:
+        failed += 1
+        print(f"FAIL  {name}: {e}")
+    except Exception:
+        failed += 1
+        print(f"FAIL  {name}:")
+        traceback.print_exc()
+
+
+def skip(name, reason):
+    global skipped
+    skipped += 1
+    print(f"SKIP  {name}: {reason}")
+
+
+def test_compile():
+    for f in ["agent_tools.py", "chat.py", "web/server.py"]:
+        subprocess.run([sys.executable, "-m", "py_compile", f], cwd=ROOT, check=True)
+
+
+def test_extract():
+    from agent_tools import extract_tool
+    assert extract_tool('```tool\n{"tool":"ls","path":"."}\n```')["tool"] == "ls"
+    assert extract_tool('{"tool":"read","path":"a.txt"}')["path"] == "a.txt"
+    assert extract_tool('texto\n```tool\n{"tool":"shell","command":"pwd"}\n```\nfim')["command"] == "pwd"
+    assert extract_tool('blá {"tool":"info"} blá')["tool"] == "info"
+    assert extract_tool("sem ferramenta") is None
+
+
+def test_tools():
+    from agent_tools import run_tool
+
+    auto = lambda prompt: True
+    tmp = Path(tempfile.mkdtemp(prefix="nexus_test_"))
+    try:
+        r = run_tool({"tool": "mkdir", "path": "sub"}, base_dir=tmp, confirmer=auto)
+        assert "ok" in r, r
+
+        r = run_tool({"tool": "write", "path": "sub/a.txt", "content": "linha1\nlinha2\n"}, base_dir=tmp, confirmer=auto)
+        assert "ok" in r, r
+
+        r = run_tool({"tool": "read", "path": "sub/a.txt"}, base_dir=tmp)
+        assert "linha1" in r and "1:" in r, r
+
+        r = run_tool({"tool": "edit", "path": "sub/a.txt", "old": "linha2", "new": "linhaX"}, base_dir=tmp, confirmer=auto)
+        assert "ok" in r, r
+        assert "linhaX" in (tmp / "sub/a.txt").read_text()
+
+        r = run_tool({"tool": "grep", "pattern": "linhaX", "path": ".", "include": "*.txt"}, base_dir=tmp)
+        assert "a.txt" in r, r
+
+        r = run_tool({"tool": "find", "pattern": "*.txt", "path": "."}, base_dir=tmp)
+        assert "a.txt" in r, r
+
+        r = run_tool({"tool": "ls", "path": "."}, base_dir=tmp)
+        assert "sub/" in r, r
+
+        r = run_tool({"tool": "cp", "src": "sub/a.txt", "dst": "b.txt"}, base_dir=tmp, confirmer=auto)
+        assert "ok" in r, r
+        assert (tmp / "b.txt").exists()
+
+        r = run_tool({"tool": "mv", "src": "b.txt", "dst": "c.txt"}, base_dir=tmp, confirmer=auto)
+        assert "ok" in r, r
+        assert (tmp / "c.txt").exists() and not (tmp / "b.txt").exists()
+
+        r = run_tool({"tool": "info"}, base_dir=tmp)
+        assert "cwd:" in r and "python:" in r, r
+
+        # modo somente leitura bloqueia escrita
+        r = run_tool({"tool": "write", "path": "x.txt", "content": "x"}, base_dir=tmp, allow_write=False)
+        assert "desativada" in r, r
+
+        # bloqueio de armazenamento fora da pasta de trabalho
+        r = run_tool({"tool": "read", "path": "/etc/hostname"}, base_dir=tmp, allow_outside=False)
+        assert "bloqueado" in r, r
+        r = run_tool({"tool": "read", "path": "../fora.txt"}, base_dir=tmp, allow_outside=False)
+        assert "bloqueado" in r, r
+        r = run_tool({"tool": "ls", "path": "."}, base_dir=tmp, allow_outside=False)
+        assert "erro" not in r.lower(), r
+        # com acesso liberado, caminho absoluto funciona
+        r = run_tool({"tool": "read", "path": "/etc/hostname"}, base_dir=tmp, allow_outside=True)
+        assert "bloqueado" not in r, r
+
+        # guarda do rm
+        r = run_tool({"tool": "rm", "path": "/", "recursive": True}, base_dir=tmp, confirmer=auto)
+        assert "recusado" in r, r
+
+        # rm normal
+        r = run_tool({"tool": "rm", "path": "sub", "recursive": True}, base_dir=tmp, confirmer=auto)
+        assert "ok" in r, r
+        assert not (tmp / "sub").exists()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_html():
+    html = (ROOT / "web" / "index.html").read_text()
+    for needle in [
+        'id="settingsModal"', 'id="modelSelectBtn"', 'id="modelPicker"', 'id="modelSearch"',
+        'id="modelList"', 'id="tempInput"', 'id="toolsSeg"',
+        'id="promptInput"', 'data-theme-opt="neon"', 'data-theme-opt="daylight"',
+        'id="sendBtn"', 'id="input"', 'id="toast"', "/api/settings", "/api/models",
+        'id="testModelBtn"', 'id="testModelResult"', "/api/test-model",
+        'id="attachBtn"', 'id="fileInput"', 'id="attachStrip"', "addFiles", "attachments",
+        'id="convList"', 'id="drawerConvList"', 'id="historyBtn"', 'id="historyDrawer"',
+        'id="jumpBottom"', 'id="lightbox"', 'id="surpriseBtn"', "/api/chat/stream",
+        "streamReply", "initChat", "SpeechRecognition",
+        'id="workdirInput"', 'id="allowStorage"', 'id="envDesc"', "[hidden]",
+        'id="voiceModeBtn"', 'id="locChips"', 'id="capList"', 'id="fullAccessBtn"',
+        "speechSynthesis", "SpeechSynthesisUtterance", "voiceMode",
+    ]:
+        assert needle in html, f"faltando {needle}"
+    assert html.count("<script>") == html.count("</script>") == 2
+
+    # valida a sintaxe do JavaScript com node, se disponível
+    node = shutil.which("node")
+    if not node:
+        skip("JS syntax (node)", "node não instalado")
+        return
+    start = html.rindex("<script>") + len("<script>")
+    end = html.rindex("</script>")
+    js = html[start:end]
+    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as f:
+        f.write(js)
+        path = f.name
+    try:
+        p = subprocess.run([node, "--check", path], capture_output=True, text=True)
+        assert p.returncode == 0, p.stderr[:800]
+    finally:
+        os.unlink(path)
+
+
+def wait_health(timeout=25):
+    import requests
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            r = requests.get(BASE + "/api/health", timeout=2)
+            if r.status_code == 200:
+                return True
+        except Exception:
+            pass
+        time.sleep(0.4)
+    return False
+
+
+def make_png(width=32, height=32, rgb=(255, 0, 0)):
+    """Gera um PNG sólido sem dependências externas."""
+    import struct
+    import zlib
+
+    row = bytes(rgb) * width
+    raw = b"".join(b"\x00" + row for _ in range(height))
+
+    def chunk(tag, data):
+        body = tag + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+
+
+def test_server():
+    import requests
+
+    backup = None
+    if (ROOT / "settings.json").exists():
+        backup = (ROOT / "settings.json").read_text()
+
+    env = dict(os.environ, PORT=str(PORT))
+    proc = subprocess.Popen(
+        [sys.executable, "web/server.py"],
+        cwd=ROOT, env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    try:
+        if not wait_health():
+            out = ""
+            try:
+                proc.kill()
+                out = proc.stdout.read()[-1500:]
+            except Exception:
+                pass
+            raise AssertionError("servidor não subiu: " + out)
+
+        r = requests.get(BASE + "/", timeout=10)
+        assert r.status_code == 200 and "NEXUS AI" in r.text
+
+        cfg = requests.get(BASE + "/api/config", timeout=10).json()
+        assert cfg["hasKey"] is True, "OPENROUTER_KEY ausente"
+        assert cfg["model"], "modelo vazio"
+        assert cfg["tools"] in {"off", "read", "full"}
+        assert "workdir" in cfg and "allowStorage" in cfg and "env" in cfg
+        caps = cfg.get("capabilities") or {}
+        assert "locations" in caps and any(l.get("key") == "project" for l in caps["locations"])
+        assert "storage" in caps and "tools" in caps
+
+        st = requests.get(BASE + "/api/settings", timeout=10).json()
+        assert "system_prompt" in st and "temperature" in st
+        assert "workdir" in st and "allow_storage" in st
+        assert "capabilities" in st
+
+        payload = dict(st, tools="read", temperature=0.3, max_tokens=900)
+        saved = requests.post(BASE + "/api/settings", json=payload, timeout=10).json()
+        assert saved["ok"] and saved["settings"]["temperature"] == 0.3
+
+        # chat sem ferramentas
+        requests.post(BASE + "/api/settings", json=dict(payload, tools="off"), timeout=10)
+        r = requests.post(BASE + "/api/chat", json={"message": "Responda apenas: ok", "history": []}, timeout=120)
+        if r.status_code != 200:
+            raise AssertionError("chat (off) falhou: " + r.text[:500])
+        data = r.json()
+        assert data["reply"].strip(), "resposta vazia"
+        assert data["steps"] == [], "não deveria usar ferramentas"
+
+        # chat em streaming (SSE)
+        r = requests.post(
+            BASE + "/api/chat/stream",
+            json={"message": "Responda apenas: streaming ok", "history": []},
+            stream=True, timeout=120,
+        )
+        assert r.status_code == 200, "stream falhou: " + r.text[:400]
+        events = []
+        for line in r.iter_lines(decode_unicode=True):
+            if not line or not line.startswith("data:"):
+                continue
+            try:
+                events.append(json.loads(line[5:].strip()))
+            except Exception:
+                pass
+        r.close()
+        assert any(e.get("type") == "delta" for e in events), f"sem deltas no stream: {events[:5]}"
+        done = [e for e in events if e.get("type") == "done"]
+        assert done and done[-1].get("reply", "").strip(), f"sem evento done: {events[-3:]}"
+        assert "streaming ok" in done[-1]["reply"].lower(), f"resposta do stream: {done[-1]['reply'][:120]}"
+
+        # chat com ferramentas de leitura
+        requests.post(BASE + "/api/settings", json=dict(payload, tools="read"), timeout=10)
+        r = requests.post(
+            BASE + "/api/chat",
+            json={"message": "Liste os arquivos do diretório atual usando a ferramenta ls e depois responda.", "history": []},
+            timeout=180,
+        )
+        if r.status_code != 200:
+            raise AssertionError("chat (read) falhou: " + r.text[:500])
+        data = r.json()
+        assert data["reply"].strip(), "resposta vazia (read)"
+        assert isinstance(data["steps"], list) and data["steps"], "esperava pelo menos 1 passo de ferramenta"
+        assert any(s["tool"] == "ls" for s in data["steps"]), f"sem ls nos passos: {data['steps']}"
+
+        # modelos
+        r = requests.get(BASE + "/api/models", timeout=60)
+        assert r.status_code == 200
+        models = r.json().get("models") or []
+        assert len(models) > 0, "lista de modelos vazia"
+        assert all("id" in m for m in models[:10])
+        assert all("free" in m for m in models[:10])
+
+        # teste de modelo (pago barato, 40 tokens)
+        r = requests.post(BASE + "/api/test-model", json={"model": "deepseek/deepseek-chat"}, timeout=120)
+        assert r.status_code == 200
+        tj = r.json()
+        assert tj.get("ok") is True, f"test-model falhou: {tj}"
+        assert tj.get("latency") >= 0
+
+        # modelo inválido deve retornar ok=false (sem traceback)
+        r = requests.post(BASE + "/api/test-model", json={"model": "modelo/inexistente-xyz"}, timeout=120)
+        assert r.status_code == 200 and r.json().get("ok") is False
+
+        # anexos: imagem + arquivo de texto (precisa de modelo com visão)
+        import base64
+        requests.post(BASE + "/api/settings", json=dict(payload, tools="off", model="openai/gpt-4o-mini"), timeout=10)
+        png_b64 = base64.b64encode(make_png()).decode()
+        atts = [
+            {"kind": "image", "name": "vermelho.png", "mime": "image/png",
+             "data": "data:image/png;base64," + png_b64},
+            {"kind": "text", "name": "projeto.txt", "content": "O código deste projeto é BANANA42."},
+        ]
+        r = requests.post(
+            BASE + "/api/chat",
+            json={"message": "Qual é a cor da imagem e qual é o código do projeto citado no arquivo? Responda em uma frase.",
+                  "history": [], "attachments": atts},
+            timeout=180,
+        )
+        assert r.status_code == 200, "chat com anexos falhou: " + r.text[:400]
+        reply = (r.json().get("reply") or "").lower()
+        assert reply.strip(), "resposta vazia com anexos"
+        assert "banana42" in reply, f"texto anexado não foi usado: {reply[:200]}"
+        assert any(c in reply for c in ("vermelh", "red", "rubro")), f"imagem não foi interpretada: {reply[:200]}"
+
+        # anexo inválido deve dar 400 claro
+        r = requests.post(
+            BASE + "/api/chat",
+            json={"message": "oi", "history": [],
+                  "attachments": [{"kind": "image", "name": "x.png", "mime": "image/png",
+                                   "data": "data:image/png;base64,AAAA"}]},
+            timeout=30,
+        )
+        assert r.status_code == 400 and "imagem" in r.json().get("error", "").lower()
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        if backup is not None:
+            (ROOT / "settings.json").write_text(backup)
+
+
+def main():
+    print(f"Projeto: {ROOT}\n")
+    check("compilação Python", test_compile)
+    check("parser de ferramentas", test_extract)
+    check("ferramentas (write/read/edit/grep/find/cp/mv/rm)", test_tools)
+    check("interface (HTML/JS)", test_html)
+    check("servidor + API + agente", test_server)
+    print(f"\nResumo: {passed} passaram, {failed} falharam, {skipped} ignorados")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

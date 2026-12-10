@@ -1,0 +1,932 @@
+#!/usr/bin/env python3
+"""Backend do site NEXUS AI.
+
+- Serve a interface (index.html)
+- Conversa com a OpenRouter
+- Painel de configurações persistido em settings.json
+- Lista de modelos e ferramentas do agente
+"""
+from __future__ import annotations
+
+import base64
+import hmac
+import json
+import os
+import shutil
+import sys
+import threading
+import time
+from pathlib import Path
+
+import requests
+from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import agent_tools  # noqa: E402
+from agent_tools import (  # noqa: E402
+    TOOL_RULES,
+    TOOL_SPECS,
+    agent_loop,
+    extract_tool,
+    normalize,
+    run_tool,
+    truncate,
+)
+
+SETTINGS_FILE = ROOT / "settings.json"
+ENV_FILE = ROOT / ".env"
+
+try:
+    from dotenv import load_dotenv
+    load_dotenv(ENV_FILE)
+except Exception:
+    pass
+
+API_KEY = os.getenv("OPENROUTER_KEY", "").strip()
+BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+
+# Modo hospedado (Render/Docker): restringe as capacidades perigosas.
+# Ligue com NEXUS_HOSTED=1. Sem ele, o comportamento é o do Termux.
+HOSTED = os.getenv("NEXUS_HOSTED", "").strip().lower() in {"1", "true", "yes", "on"}
+NEXUS_WORKDIR = os.getenv("NEXUS_WORKDIR", "").strip()
+MAX_TOOLS = os.getenv("NEXUS_MAX_TOOLS", "read").strip().lower()
+if MAX_TOOLS not in {"off", "read", "full"}:
+    MAX_TOOLS = "read"
+
+# Senha opcional (HTTP Basic). Vazio = site aberto.
+PASSWORD = os.getenv("NEXUS_PASSWORD", "").strip()
+
+MAX_ATTACHMENTS = 4
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_TEXT_CHARS = 120_000
+MAX_TOTAL_UPLOAD = 20 * 1024 * 1024
+
+IMAGE_SIGNATURES = [
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+]
+TEXT_EXTENSIONS = {
+    ".txt", ".md", ".markdown", ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx",
+    ".json", ".csv", ".tsv", ".log", ".html", ".htm", ".css", ".scss", ".yml", ".yaml",
+    ".sh", ".bash", ".zsh", ".xml", ".ini", ".cfg", ".conf", ".toml", ".env", ".sql",
+    ".c", ".h", ".cpp", ".hpp", ".java", ".kt", ".go", ".rs", ".rb", ".php", ".lua",
+    ".r", ".swift", ".dart", ".vue", ".svelte", ".gitignore", ".dockerfile",
+}
+
+DEFAULT_SYSTEM_PROMPT = (
+    "Você é um assistente de IA útil, direto e seguro, rodando no Termux (Android). "
+    "Você ajuda com dúvidas, programação, comandos Linux e automação. "
+    "Responda em português quando o usuário falar em português."
+)
+
+DEFAULT_SETTINGS = {
+    "model": os.getenv("OPENROUTER_MODEL", "deepseek/deepseek-chat"),
+    "temperature": 0.4,
+    "max_tokens": 1400,
+    "tools": os.getenv("NEXUS_TOOLS", "read"),  # off | read | full
+    "system_prompt": os.getenv("SYSTEM_PROMPT", "").strip() or DEFAULT_SYSTEM_PROMPT,
+    "workdir": NEXUS_WORKDIR,  # vazio = pasta do projeto
+    "allow_storage": False,  # acessar arquivos fora da pasta de trabalho
+}
+
+FALLBACK_MODELS = [
+    {"id": "deepseek/deepseek-chat", "name": "DeepSeek Chat", "context_length": 64000},
+    {"id": "deepseek/deepseek-r1", "name": "DeepSeek R1", "context_length": 64000},
+    {"id": "openai/gpt-4o-mini", "name": "GPT-4o mini", "context_length": 128000},
+    {"id": "openai/gpt-4o", "name": "GPT-4o", "context_length": 128000},
+    {"id": "anthropic/claude-3.5-sonnet", "name": "Claude 3.5 Sonnet", "context_length": 200000},
+    {"id": "google/gemini-2.0-flash-001", "name": "Gemini 2.0 Flash", "context_length": 1000000},
+    {"id": "meta-llama/llama-3.3-70b-instruct", "name": "Llama 3.3 70B", "context_length": 131072},
+    {"id": "qwen/qwen-2.5-72b-instruct", "name": "Qwen 2.5 72B", "context_length": 131072},
+]
+
+_lock = threading.Lock()
+_settings = dict(DEFAULT_SETTINGS)
+_models_cache = {"at": 0.0, "data": None}
+
+
+def _to_float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def load_settings() -> dict:
+    data = dict(DEFAULT_SETTINGS)
+    try:
+        if SETTINGS_FILE.exists():
+            stored = json.loads(SETTINGS_FILE.read_text())
+            if isinstance(stored, dict):
+                data.update({k: v for k, v in stored.items() if k in DEFAULT_SETTINGS})
+    except Exception:
+        pass
+    return sanitize_settings(data)
+
+
+def sanitize_settings(data: dict) -> dict:
+    out = dict(DEFAULT_SETTINGS)
+    if isinstance(data.get("model"), str) and data["model"].strip():
+        out["model"] = data["model"].strip()[:200]
+    try:
+        out["temperature"] = max(0.0, min(2.0, float(data.get("temperature", out["temperature"]))))
+    except (TypeError, ValueError):
+        pass
+    try:
+        out["max_tokens"] = max(100, min(8000, int(data.get("max_tokens", out["max_tokens"]))))
+    except (TypeError, ValueError):
+        pass
+    if data.get("tools") in {"off", "read", "full"}:
+        out["tools"] = data["tools"]
+    if isinstance(data.get("system_prompt"), str) and data["system_prompt"].strip():
+        out["system_prompt"] = data["system_prompt"].strip()[:8000]
+    if isinstance(data.get("workdir"), str):
+        wd = data["workdir"].strip()[:1000]
+        if wd:
+            p = Path(wd).expanduser()
+            if not p.is_absolute():
+                p = ROOT / p
+            try:
+                if p.is_dir():
+                    out["workdir"] = str(p.resolve())
+            except OSError:
+                pass
+    out["allow_storage"] = bool(data.get("allow_storage", out["allow_storage"]))
+
+    if HOSTED:
+        # Nunca deixa o site público habilitar shell/escrita ou sair da pasta.
+        order = {"off": 0, "read": 1, "full": 2}
+        if order.get(out["tools"], 0) > order.get(MAX_TOOLS, 1):
+            out["tools"] = MAX_TOOLS
+        out["allow_storage"] = False
+        if NEXUS_WORKDIR:
+            out["workdir"] = NEXUS_WORKDIR
+    return out
+
+
+def ensure_hosted_workdir() -> None:
+    if HOSTED and NEXUS_WORKDIR:
+        try:
+            Path(NEXUS_WORKDIR).mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+
+
+def effective_workdir(settings: dict) -> Path:
+    """Pasta de trabalho efetiva das ferramentas (fallback: raiz do projeto)."""
+    wd = (settings.get("workdir") or "").strip()
+    if wd:
+        p = Path(wd).expanduser()
+        try:
+            if p.is_dir():
+                return p
+        except OSError:
+            pass
+    return ROOT
+
+
+def environment_info(settings: dict) -> dict:
+    """Detecta onde o site está rodando (Termux ou não) para a interface."""
+    is_termux = bool(os.getenv("TERMUX_VERSION")) or Path("/data/data/com.termux/files/usr").exists()
+    storage = ""
+    if is_termux and Path("/sdcard").exists():
+        storage = "/sdcard"
+    return {
+        "termux": is_termux,
+        "platform": sys.platform,
+        "home": str(Path.home()),
+        "cwd": str(ROOT),
+        "workdir": str(effective_workdir(settings)),
+        "storage": storage,
+    }
+
+
+def _dir_info(path: Path) -> dict:
+    exists = path.exists()
+    return {
+        "path": str(path),
+        "exists": exists,
+        "writable": exists and os.access(path, os.W_OK),
+    }
+
+
+def _which(name: str, termux_bin: Path) -> bool:
+    if shutil.which(name):
+        return True
+    try:
+        return (termux_bin / name).exists()
+    except OSError:
+        return False
+
+
+TERMUX_API_COMMANDS = {
+    "termux-battery-status", "termux-camera-info", "termux-camera-photo",
+    "termux-clipboard-get", "termux-clipboard-set", "termux-contact-list",
+    "termux-dialog", "termux-download", "termux-fingerprint", "termux-infrared-frequencies",
+    "termux-infrared-transmit", "termux-location", "termux-media-player",
+    "termux-media-scan", "termux-microphone-record", "termux-notification",
+    "termux-notification-list", "termux-notification-remove", "termux-sensor",
+    "termux-share", "termux-sms-inbox", "termux-sms-list", "termux-sms-send",
+    "termux-speech-to-text", "termux-storage-get", "termux-telephony-cellinfo",
+    "termux-telephony-deviceinfo", "termux-toast", "termux-torch", "termux-tts-engines",
+    "termux-tts-speak", "termux-usb", "termux-vibrate", "termux-volume",
+    "termux-wallpaper", "termux-wifi-connectioninfo", "termux-wifi-scaninfo",
+}
+
+
+def detect_capabilities() -> dict:
+    """O que este processo consegue acessar no dispositivo (para exibir no site)."""
+    termux_home = Path("/data/data/com.termux/files/home")
+    termux_bin = Path("/data/data/com.termux/files/usr/bin")
+    storage = Path("/sdcard") if Path("/sdcard").exists() else Path("/storage/emulated/0")
+    debian_home = Path.home()
+
+    termux_api = []
+    try:
+        if termux_bin.is_dir():
+            termux_api = sorted(name for name in TERMUX_API_COMMANDS if (termux_bin / name).exists())
+    except OSError:
+        termux_api = []
+
+    root = any(Path(p).exists() for p in ("/system/bin/su", "/system/xbin/su", "/sbin/su"))
+
+    locations = [
+        {"key": "project", "label": "Pasta do projeto", "path": str(ROOT)},
+        {"key": "termux", "label": "Home do Termux", "path": str(termux_home)},
+        {"key": "storage", "label": "Armazenamento (/sdcard)", "path": str(storage)},
+        {"key": "home", "label": "Home do Debian", "path": str(debian_home)},
+        {"key": "root", "label": "Sistema inteiro (/)", "path": "/"},
+    ]
+    out_locations = []
+    for loc in locations:
+        try:
+            if Path(loc["path"]).exists():
+                loc = dict(loc, writable=os.access(loc["path"], os.W_OK))
+                out_locations.append(loc)
+        except OSError:
+            continue
+
+    return {
+        "uid": os.getuid() if hasattr(os, "getuid") else None,
+        "termux": bool(os.getenv("TERMUX_VERSION")) or Path("/data/data/com.termux/files/usr").exists(),
+        "root": root,
+        "storage": _dir_info(storage),
+        "termux_home": _dir_info(termux_home),
+        "debian_home": _dir_info(debian_home),
+        "termux_api": termux_api,
+        "tools": {
+            "pkg": _which("pkg", termux_bin),
+            "apt": _which("apt", termux_bin),
+            "adb": _which("adb", termux_bin),
+            "python": _which("python3", termux_bin),
+            "node": _which("node", termux_bin),
+        },
+        "locations": out_locations,
+    }
+
+
+def save_settings(data: dict) -> dict:
+    global _settings
+    with _lock:
+        _settings = sanitize_settings(data)
+        try:
+            SETTINGS_FILE.write_text(json.dumps(_settings, ensure_ascii=False, indent=2))
+        except Exception:
+            pass
+        return dict(_settings)
+
+
+ensure_hosted_workdir()
+_settings = load_settings()
+
+app = Flask(__name__, static_folder="web", static_url_path="")
+app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
+
+
+@app.before_request
+def _require_password():
+    """Só atua se NEXUS_PASSWORD estiver definida (senão o site fica aberto)."""
+    if not PASSWORD:
+        return None
+    auth = request.authorization
+    if auth and hmac.compare_digest(auth.password or "", PASSWORD):
+        return None
+    return Response(
+        "Acesso restrito",
+        401,
+        {"WWW-Authenticate": 'Basic realm="NEXUS AI", charset="UTF-8"'},
+    )
+
+
+@app.get("/")
+def index():
+    return send_from_directory(str(ROOT / "web"), "index.html")
+
+
+@app.get("/api/health")
+def health():
+    return jsonify({"ok": True, "time": int(time.time())})
+
+
+@app.get("/api/config")
+def config():
+    with _lock:
+        data = dict(_settings)
+    return jsonify({
+        "model": data["model"],
+        "hasKey": bool(API_KEY),
+        "tools": data["tools"],
+        "temperature": data["temperature"],
+        "maxTokens": data["max_tokens"],
+        "systemPrompt": data["system_prompt"],
+        "workdir": data["workdir"],
+        "allowStorage": data["allow_storage"],
+        "env": environment_info(data),
+        "capabilities": detect_capabilities(),
+        "toolSpecs": TOOL_SPECS if data["tools"] != "off" else "",
+    })
+
+
+@app.get("/api/settings")
+def get_settings():
+    with _lock:
+        data = dict(_settings)
+    data["capabilities"] = detect_capabilities()
+    return jsonify(data)
+
+
+@app.get("/api/capabilities")
+def capabilities():
+    return jsonify(detect_capabilities())
+
+
+@app.post("/api/settings")
+def post_settings():
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON inválido"}), 400
+    saved = save_settings(data)
+    return jsonify({"ok": True, "settings": saved})
+
+
+@app.get("/api/models")
+def models():
+    now = time.time()
+    with _lock:
+        cached = _models_cache["data"]
+        cached_at = _models_cache["at"]
+    if cached and now - cached_at < 3600:
+        return jsonify({"models": cached, "cached": True})
+
+    try:
+        r = requests.get(f"{BASE_URL}/models", timeout=25)
+        r.raise_for_status()
+        raw = r.json().get("data") or []
+        parsed = []
+        for item in raw:
+            mid = item.get("id")
+            if not mid:
+                continue
+            arch = item.get("architecture") or {}
+            outputs = arch.get("output_modalities") or []
+            if outputs and "text" not in outputs:
+                continue
+            pricing = item.get("pricing") or {}
+            prompt = _to_float(pricing.get("prompt"))
+            completion = _to_float(pricing.get("completion"))
+            parsed.append({
+                "id": mid,
+                "name": item.get("name") or mid,
+                "context_length": item.get("context_length") or item.get("top_provider", {}).get("context_length"),
+                "prompt_price": pricing.get("prompt"),
+                "completion_price": pricing.get("completion"),
+                "prompt_per_million": round(prompt * 1_000_000, 4) if prompt is not None and prompt >= 0 else None,
+                "completion_per_million": round(completion * 1_000_000, 4) if completion is not None and completion >= 0 else None,
+                "free": prompt == 0 and completion == 0,
+                "vision": "image" in (arch.get("input_modalities") or []),
+            })
+        parsed.sort(key=lambda m: m["id"])
+        if parsed:
+            with _lock:
+                _models_cache["data"] = parsed
+                _models_cache["at"] = now
+            return jsonify({"models": parsed, "cached": False})
+    except Exception:
+        pass
+
+    with _lock:
+        _models_cache["data"] = FALLBACK_MODELS
+        _models_cache["at"] = now
+    return jsonify({"models": FALLBACK_MODELS, "cached": False, "fallback": True})
+
+
+@app.post("/api/test-model")
+def test_model():
+    if not API_KEY:
+        return jsonify({"ok": False, "error": "OPENROUTER_KEY não configurada no .env"})
+
+    data = request.get_json(silent=True) or {}
+    model = (data.get("model") or "").strip()
+    if not model:
+        with _lock:
+            model = _settings["model"]
+
+    started = time.time()
+    try:
+        r = requests.post(
+            f"{BASE_URL}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {API_KEY}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "http://localhost:8080",
+                "X-Title": "NEXUS AI test",
+            },
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": "Responda apenas: ok"}],
+                "max_tokens": 40,
+            },
+            timeout=90,
+        )
+        elapsed = round(time.time() - started, 2)
+        if r.status_code != 200:
+            detail = r.text[:400]
+            try:
+                detail = r.json().get("error", {}).get("message", detail)
+            except Exception:
+                pass
+            return jsonify({"ok": False, "model": model, "latency": elapsed, "error": detail})
+
+        r.encoding = "utf-8"
+        body = r.json()
+        message = (body.get("choices") or [{}])[0].get("message") or {}
+        content = (message.get("content") or "").strip()
+        usage = body.get("usage") or {}
+        if not content and message.get("reasoning"):
+            return jsonify({
+                "ok": False, "model": model, "latency": elapsed,
+                "error": "O modelo respondeu só com raciocínio (use um 'máximo de tokens' maior).",
+            })
+        if not content:
+            return jsonify({"ok": False, "model": model, "latency": elapsed, "error": "Resposta vazia do modelo."})
+        return jsonify({
+            "ok": True,
+            "model": model,
+            "latency": elapsed,
+            "cost": usage.get("cost"),
+            "sample": content[:120],
+        })
+    except requests.Timeout:
+        return jsonify({"ok": False, "model": model, "error": "Tempo esgotado (90s)."})
+    except Exception as e:
+        return jsonify({"ok": False, "model": model, "error": str(e)})
+
+
+def build_system_prompt(settings: dict) -> str:
+    prompt = settings["system_prompt"]
+    if settings["tools"] != "off":
+        wd = effective_workdir(settings)
+        prompt += f"\n\nPasta de trabalho atual: {wd}\n"
+        if settings.get("allow_storage"):
+            prompt += (
+                "Você pode acessar arquivos fora da pasta de trabalho (armazenamento), "
+                "desde que o sistema operacional permita.\n"
+            )
+        else:
+            prompt += (
+                "O acesso a arquivos fora da pasta de trabalho está BLOQUEADO. "
+                "Use apenas caminhos dentro dela.\n"
+            )
+        caps = detect_capabilities()
+        locs = [f"- {loc['label']}: {loc['path']}" for loc in caps.get("locations", [])]
+        if locs:
+            prompt += "\nLocais do dispositivo que você pode usar:\n" + "\n".join(locs) + "\n"
+        if caps.get("termux_api"):
+            prompt += "Termux:API disponível: " + ", ".join(caps["termux_api"][:10]) + "\n"
+        tools_caps = caps.get("tools") or {}
+        if tools_caps.get("pkg") or tools_caps.get("apt"):
+            prompt += "Você pode instalar pacotes (pkg/apt) quando o modo de ferramentas for completo.\n"
+        if not caps.get("root"):
+            prompt += "Este dispositivo não tem root; não tente usar su/tsu.\n"
+        prompt += (
+            "\nQuando precisar agir no sistema, responda SOMENTE com um bloco JSON neste formato:\n"
+            "```tool\n{\"tool\":\"ls\",\"path\":\".\"}\n```\n\n"
+            "Ferramentas disponíveis:\n" + TOOL_SPECS + "\n\n" + TOOL_RULES
+        )
+    return prompt
+
+
+def prepare_attachments(raw):
+    """Valida os anexos e devolve (imagens, textos).
+
+    Cada anexo: {"kind":"image","name","mime","data"} (data URL)
+    ou {"kind":"text","name","content"}.
+    """
+    if raw is None:
+        return [], []
+    if not isinstance(raw, list):
+        raise ValueError("Formato de anexos inválido.")
+    if len(raw) > MAX_ATTACHMENTS:
+        raise ValueError(f"Envie no máximo {MAX_ATTACHMENTS} anexos por mensagem.")
+
+    images, texts = [], []
+    total_bytes = 0
+
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("kind")
+        name = str(item.get("name") or "arquivo")[:120]
+
+        if kind == "image":
+            data = item.get("data") or ""
+            if not isinstance(data, str) or not data.startswith("data:image/"):
+                raise ValueError(f"Imagem inválida: {name}")
+            try:
+                header, b64 = data.split(",", 1)
+                decoded = base64.b64decode(b64, validate=False)
+            except Exception:
+                raise ValueError(f"Imagem inválida: {name}")
+            if len(decoded) > MAX_IMAGE_BYTES:
+                raise ValueError(f"{name} é maior que 8 MB.")
+            mime = None
+            for sig, detected in IMAGE_SIGNATURES:
+                if decoded.startswith(sig):
+                    mime = detected
+                    break
+            if mime is None and decoded[:4] == b"RIFF" and decoded[8:12] == b"WEBP":
+                mime = "image/webp"
+            if mime is None:
+                raise ValueError(f"Formato de imagem não suportado: {name} (use PNG, JPG, GIF ou WEBP).")
+            total_bytes += len(decoded)
+            if total_bytes > MAX_TOTAL_UPLOAD:
+                raise ValueError("Anexos grandes demais (limite de 20 MB no total).")
+            images.append({"name": name, "mime": mime, "b64": b64})
+
+        elif kind == "text":
+            content = item.get("content") or ""
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError(f"Arquivo vazio: {name}")
+            if len(content) > MAX_TEXT_CHARS:
+                content = content[:MAX_TEXT_CHARS] + "\n... [conteúdo truncado]"
+            total_bytes += len(content.encode("utf-8", "ignore"))
+            if total_bytes > MAX_TOTAL_UPLOAD:
+                raise ValueError("Anexos grandes demais (limite de 20 MB no total).")
+            texts.append({"name": name, "content": content})
+
+    return images, texts
+
+
+def build_user_content(message: str, images, texts):
+    """Monta o conteúdo da mensagem (string ou lista multimodal)."""
+    text_parts = []
+    if message:
+        text_parts.append(message)
+    for t in texts:
+        text_parts.append(
+            f"\n\n--- Arquivo anexado: {t['name']} ---\n{t['content']}\n--- fim de {t['name']} ---"
+        )
+    if not text_parts:
+        text_parts.append("Analise os anexos enviados.")
+
+    text = "\n".join(text_parts)
+    if not images:
+        return text
+
+    parts = [{"type": "text", "text": text}]
+    for img in images:
+        parts.append({
+            "type": "image_url",
+            "image_url": {"url": f"data:{img['mime']};base64,{img['b64']}"},
+        })
+    return parts
+
+
+@app.errorhandler(413)
+def too_large(_error):
+    return jsonify({"error": "Arquivos grandes demais (limite de ~32 MB na requisição)."}), 413
+
+
+# ---------------------------------------------------------------------------
+# Streaming (SSE)
+# ---------------------------------------------------------------------------
+
+def _sse(event: dict) -> str:
+    return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+
+
+def _stream_decision(s: str) -> str:
+    """Decide se já dá para mostrar o texto ou se ele pode ser uma ferramenta.
+
+    A IA pode começar a resposta com um bloco ```tool ou com um JSON puro.
+    Nesse caso seguramos o texto até o fim para não mostrar o "código" da
+    ferramenta na tela. Qualquer outra coisa pode ser transmitida na hora.
+    """
+    if not s:
+        return "wait"
+    first = s[0]
+    if first not in ("`", "{"):
+        return "flush"
+    if first == "`":
+        if "```tool" in s.lower():
+            return "wait"
+        if len(s) < 3:
+            return "wait"
+        if s.startswith("```"):
+            # Ainda pode virar ```tool; espera a primeira linha terminar.
+            if "\n" not in s and len(s) < 12:
+                return "wait"
+            return "flush"
+        return "flush"
+    # JSON puro: pode ser uma chamada de ferramenta.
+    return "wait" if len(s) < 1200 else "flush"
+
+
+def _open_stream(messages, settings, model):
+    payload = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": settings["max_tokens"],
+        "temperature": settings["temperature"],
+        "stream": True,
+    }
+    headers = {
+        "Authorization": f"Bearer {API_KEY}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "http://localhost:8080",
+        "X-Title": "NEXUS AI",
+        "Accept": "text/event-stream",
+    }
+    r = requests.post(
+        f"{BASE_URL}/chat/completions",
+        headers=headers,
+        json=payload,
+        stream=True,
+        timeout=(15, 300),
+    )
+    if r.status_code != 200:
+        detail = r.text[:700]
+        try:
+            detail = r.json().get("error", {}).get("message", detail)
+        except Exception:
+            pass
+        r.close()
+        raise RuntimeError(f"Erro API ({r.status_code}): {detail}")
+    r.encoding = "utf-8"
+    return r
+
+
+def _iter_model_stream(response, state):
+    for raw in response.iter_lines(decode_unicode=True):
+        if not raw:
+            continue
+        line = raw.strip()
+        if not line or line.startswith(":"):
+            continue
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            break
+        try:
+            obj = json.loads(data)
+        except Exception:
+            continue
+        choices = obj.get("choices") or []
+        if not choices:
+            continue
+        delta = choices[0].get("delta") or {}
+        if delta.get("reasoning"):
+            state["reasoning"] = True
+        text = delta.get("content")
+        if text:
+            state["content"] = True
+            yield text
+
+
+def stream_chat(messages, settings, model):
+    """Gera eventos SSE para o chat, com streaming e ferramentas."""
+    steps = []
+    for _ in range(6):
+        state = {"reasoning": False, "content": False}
+        try:
+            response = _open_stream(messages, settings, model)
+        except Exception as e:
+            yield {"type": "error", "error": str(e)}
+            return
+
+        parts = []
+        pending = ""
+        started = False
+        try:
+            for text in _iter_model_stream(response, state):
+                parts.append(text)
+                if started:
+                    yield {"type": "delta", "text": text}
+                    continue
+                pending += text
+                if _stream_decision(pending.lstrip()) == "flush":
+                    started = True
+                    yield {"type": "delta", "text": pending}
+                    pending = ""
+        except Exception as e:
+            yield {"type": "error", "error": f"Erro ao ler a resposta: {e}"}
+            return
+        finally:
+            try:
+                response.close()
+            except Exception:
+                pass
+
+        full = "".join(parts).strip()
+        if not full:
+            if state["reasoning"]:
+                yield {
+                    "type": "error",
+                    "error": (
+                        "O modelo retornou apenas raciocínio, sem resposta final. "
+                        "Aumente o 'máximo de tokens' ou escolha outro modelo."
+                    ),
+                }
+            else:
+                yield {"type": "error", "error": "O modelo retornou uma resposta vazia."}
+            return
+
+        tool = extract_tool(full)
+        if tool and not started:
+            name = normalize(tool.get("tool"))
+            yield {"type": "status", "text": f"Executando ferramenta {name}..."}
+            result = run_tool(
+                tool,
+                base_dir=effective_workdir(settings),
+                confirmer=None,
+                allow_write=settings["tools"] == "full",
+                allow_outside=settings["allow_storage"],
+            )
+            step = {"tool": name, "call": tool, "result": truncate(result, 2500)}
+            steps.append(step)
+            yield {"type": "step", "step": step}
+            messages.append({"role": "assistant", "content": full})
+            messages.append({
+                "role": "user",
+                "content": f"Resultado da ferramenta ({tool.get('tool')}):\n{result}\n\nContinue.",
+            })
+            continue
+
+        if not started:
+            yield {"type": "delta", "text": full}
+        yield {"type": "done", "reply": full, "steps": steps}
+        return
+
+    msg = "(parei após várias etapas de ferramenta; peça para continuar se quiser)"
+    yield {"type": "done", "reply": msg, "steps": steps}
+
+
+@app.post("/api/chat/stream")
+def chat_stream():
+    if not API_KEY:
+        return jsonify({"error": "OPENROUTER_KEY não configurada no .env"}), 500
+
+    data = request.get_json(silent=True) or {}
+    user_message = (data.get("message") or "").strip()
+    history = data.get("history") or []
+
+    try:
+        images, texts = prepare_attachments(data.get("attachments"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+    if not user_message and not images and not texts:
+        return jsonify({"error": "Mensagem vazia"}), 400
+
+    with _lock:
+        settings = dict(_settings)
+
+    messages = [{"role": "system", "content": build_system_prompt(settings)}]
+    for m in history[-20:]:
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role")
+        content = m.get("content")
+        if role in {"user", "assistant"} and isinstance(content, str) and content.strip():
+            messages.append({"role": role, "content": content.strip()})
+    messages.append({"role": "user", "content": build_user_content(user_message, images, texts)})
+
+    model = settings["model"]
+
+    def generate():
+        yield _sse({"type": "start", "model": model, "tools": settings["tools"]})
+        try:
+            for event in stream_chat(messages, settings, model):
+                yield _sse(event)
+        except requests.Timeout:
+            yield _sse({"type": "error", "error": "Tempo esgotado ao chamar a API"})
+        except Exception as e:
+            yield _sse({"type": "error", "error": str(e)})
+
+    headers = {
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+        "Connection": "keep-alive",
+    }
+    return Response(stream_with_context(generate()), mimetype="text/event-stream", headers=headers)
+
+
+@app.post("/api/chat")
+def chat():
+    if not API_KEY:
+        return jsonify({"error": "OPENROUTER_KEY não configurada no .env"}), 500
+
+    data = request.get_json(silent=True) or {}
+    user_message = (data.get("message") or "").strip()
+    history = data.get("history") or []
+
+    try:
+        images, texts = prepare_attachments(data.get("attachments"))
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+    if not user_message and not images and not texts:
+        return jsonify({"error": "Mensagem vazia"}), 400
+
+    with _lock:
+        settings = dict(_settings)
+
+    messages = [{"role": "system", "content": build_system_prompt(settings)}]
+    for m in history[-20:]:
+        if not isinstance(m, dict):
+            continue
+        role = m.get("role")
+        content = m.get("content")
+        if role in {"user", "assistant"} and isinstance(content, str) and content.strip():
+            messages.append({"role": role, "content": content.strip()})
+    messages.append({"role": "user", "content": build_user_content(user_message, images, texts)})
+
+    model = settings["model"]
+
+    def ask(msgs):
+        payload = {
+            "model": model,
+            "messages": msgs,
+            "max_tokens": settings["max_tokens"],
+            "temperature": settings["temperature"],
+        }
+        headers = {
+            "Authorization": f"Bearer {API_KEY}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "http://localhost:8080",
+            "X-Title": "NEXUS AI",
+        }
+        r = requests.post(f"{BASE_URL}/chat/completions", headers=headers, json=payload, timeout=120)
+        if r.status_code != 200:
+            raise RuntimeError(f"Erro API ({r.status_code}): {r.text[:700]}")
+        r.encoding = "utf-8"
+        body = r.json()
+        message = (body.get("choices") or [{}])[0].get("message") or {}
+        content = (message.get("content") or "").strip()
+        if not content:
+            if message.get("reasoning"):
+                raise RuntimeError(
+                    "O modelo retornou apenas raciocínio, sem resposta final. "
+                    "Aumente o 'máximo de tokens' em Configurações ou escolha outro modelo."
+                )
+            raise RuntimeError("O modelo retornou uma resposta vazia. Tente novamente ou escolha outro modelo.")
+        return content
+
+    def execute(call):
+        return run_tool(
+            call,
+            base_dir=effective_workdir(settings),
+            confirmer=None,
+            allow_write=settings["tools"] == "full",
+            allow_outside=settings["allow_storage"],
+        )
+
+    try:
+        if settings["tools"] == "off":
+            reply = ask(messages)
+            steps = []
+        else:
+            reply, steps = agent_loop(messages, ask, execute, max_steps=6)
+        return jsonify({
+            "reply": reply,
+            "model": model,
+            "steps": steps,
+            "tools": settings["tools"],
+        })
+    except requests.Timeout:
+        return jsonify({"error": "Tempo esgotado ao chamar a API"}), 504
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", "8080"))
+    print(f"NEXUS AI rodando em http://127.0.0.1:{port}")
+    print(f"settings: {SETTINGS_FILE}")
+    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)

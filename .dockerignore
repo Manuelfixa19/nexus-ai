@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+settings.json
+workspace/
+__pycache__/
+*.pyc
+*.pyo
+node_modules/
+.venv/
+venv/
+.vscode/
+.idea/
+*.log

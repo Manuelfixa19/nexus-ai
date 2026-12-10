@@ -1,0 +1,11 @@
+.env
+settings.json
+workspace/
+__pycache__/
+*.pyc
+*.pyo
+*.log
+.venv/
+venv/
+node_modules/
+.DS_Store
