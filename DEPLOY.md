@@ -46,6 +46,27 @@ para o repositório.
 Se preferir sem Blueprint: **New → Web Service → Docker**, escolha o repo,
 deixe o Dockerfile padrão e adicione as variáveis acima em **Environment**.
 
+### 2b. Deploy automático por API (script)
+
+Se você criar uma **API key** em https://dashboard.render.com/u/settings#api-keys
+e salvá-la no aparelho, o script cria o serviço sozinho:
+
+```bash
+mkdir -p ~/.config/nexus && chmod 700 ~/.config/nexus
+read -rsp "Cole a API key do Render: " T \
+  && printf '%s' "$T" > ~/.config/nexus/render_api_key \
+  && chmod 600 ~/.config/nexus/render_api_key && unset T
+
+cd ~/ai-termux
+python deploy_render.py --check   # valida a key e mostra o workspace
+python deploy_render.py           # cria o serviço (plano free, Docker)
+python deploy_render.py --status  # mostra URL e estado
+```
+
+O script lê a `OPENROUTER_KEY` do `.env` local e a envia como variável secreta
+do Render — a chave não aparece no terminal nem no chat.
+
+
 ## 3. Variáveis de ambiente
 
 | Variável | Padrão | Para que serve |
