@@ -92,7 +92,7 @@ def load_agent_tools():
 
 def roots_for(base: Path) -> list[str]:
     roots = [str(base)]
-    for extra in ("/sdcard", "/storage/emulated/0"):
+    for extra in (str(Path.home()), "/sdcard", "/storage/emulated/0"):
         if Path(extra).is_dir() and extra not in roots:
             roots.append(extra)
     return roots
