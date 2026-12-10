@@ -860,6 +860,10 @@
     .auth-warn{color:var(--warn);font-size:13px;line-height:1.45;margin:14px 0 0}
     .auth-error{color:var(--bad);font-size:14px;margin-top:14px;line-height:1.4}
     .auth-hidden{display:none!important}
+    .auth-loading{display:flex;flex-direction:column;align-items:center;gap:12px;padding:22px 0 6px}
+    .auth-loading[hidden]{display:none}
+    .auth-spinner{width:34px;height:34px;border-radius:50%;border:3px solid var(--line-2);border-top-color:var(--accent);animation:authspin .8s linear infinite}
+    @keyframes authspin{to{transform:rotate(360deg)}}
     .account-line{color:var(--muted-2);font-size:12px;margin-right:auto}
   </style>
 </head>
@@ -871,7 +875,7 @@
   <div class="orb c"></div>
 
   <!-- ===================== LOGIN ===================== -->
-  <div class="auth-gate" id="authGate" hidden>
+  <div class="auth-gate" id="authGate">
     <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="authTitle">
       <div class="auth-logo" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
@@ -882,7 +886,12 @@
       <h2 id="authTitle">NEXUS AI</h2>
       <p class="auth-sub" id="authSub">Acesso restrito. Entre com sua senha ou crie uma conta.</p>
 
-      <div id="authLoginPanel">
+      <div class="auth-loading" id="authLoading">
+        <div class="auth-spinner" aria-hidden="true"></div>
+        <p class="auth-sub">Verificando acesso…</p>
+      </div>
+
+      <div id="authLoginPanel" class="auth-hidden">
         <label class="auth-field" for="authCode">Senha de acesso</label>
         <input class="auth-input" id="authCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="0000-0000-0000-0000-0000" maxlength="24" />
         <button class="auth-btn" id="authLoginBtn" type="button">Entrar</button>
@@ -1244,6 +1253,7 @@
 
     const authGate = document.getElementById('authGate');
     const authSub = document.getElementById('authSub');
+    const authLoading = document.getElementById('authLoading');
     const authLoginPanel = document.getElementById('authLoginPanel');
     const authRegisterPanel = document.getElementById('authRegisterPanel');
     const authCode = document.getElementById('authCode');
@@ -3146,10 +3156,14 @@
         authState.enabled = !!me.enabled;
         authState.account = me.account || '';
         if (me.authenticated) { finishAuth(); return; }
+        authLoading.hidden = true;
+        authLoginPanel.classList.remove('auth-hidden');
         authGate.hidden = false;
         authSub.textContent = 'Acesso restrito. Entre com sua senha ou crie uma conta.';
         setTimeout(() => authCode.focus(), 150);
       } catch (e) {
+        authLoading.hidden = true;
+        authLoginPanel.classList.remove('auth-hidden');
         authGate.hidden = false;
         authError('Não foi possível conectar ao servidor. Recarregue a página.');
       }
