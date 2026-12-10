@@ -11,6 +11,10 @@ services:
         value: "1"
       - key: NEXUS_MAX_TOOLS
         value: read
+      - key: NEXUS_AUTH
+        value: "1"
+      - key: NEXUS_SECRET
+        sync: false
       - key: OPENROUTER_KEY
         sync: false
       - key: OPENROUTER_MODEL

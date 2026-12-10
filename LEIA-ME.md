@@ -128,6 +128,18 @@ sugestões clicáveis, indicador de ferramentas usadas e layout responsivo.
 O histórico fica em `localStorage`; nada é enviado para outro lugar além da
 OpenRouter.
 
+## Login no site (opcional)
+
+Ligado com `NEXUS_AUTH=1` e `NEXUS_SECRET`, o site pede uma senha antes de
+liberar o chat:
+
+- **Criar conta** → **Gerar senha** cria uma senha numérica única de 20 dígitos;
+- a senha pode ser **copiada** ou **baixada** em `.txt`;
+- nas próximas visitas, use a mesma senha (a sessão dura 30 dias);
+- **Sair da conta** fica no rodapé das Configurações.
+
+Não há e-mail nem recuperação: sem a senha (ou o arquivo baixado), não dá para
+entrar de novo. Trocar o `NEXUS_SECRET` invalida todas as senhas já emitidas.
 
 ## Arquivos
 

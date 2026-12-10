@@ -809,6 +809,58 @@
       .top-actions{gap:6px}
       .topbar{padding:8px 10px}
     }
+
+    /* ===================== LOGIN / CONTA ===================== */
+    .auth-gate{
+      position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;
+      padding:max(18px,env(safe-area-inset-top)) 18px max(18px,env(safe-area-inset-bottom));
+      background:radial-gradient(1200px 600px at 50% -10%,var(--accent-soft),transparent 60%),var(--bg);
+      color:var(--text);overflow:auto;
+    }
+    .auth-gate[hidden]{display:none}
+    .auth-card{
+      width:min(440px,100%);background:var(--surface);border:1px solid var(--line-2);
+      border-radius:26px;padding:28px 22px 24px;box-shadow:var(--shadow);
+      backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);text-align:center;
+    }
+    .auth-logo{
+      width:64px;height:64px;margin:0 auto 14px;border-radius:20px;display:grid;place-items:center;
+      background:var(--grad-logo);border:1px solid var(--line-2);color:var(--accent);box-shadow:var(--glow);
+    }
+    .auth-logo svg{width:34px;height:34px}
+    .auth-card h2{
+      font-family:var(--mono);font-size:22px;letter-spacing:3px;margin:0 0 6px;
+      background:var(--grad-title);-webkit-background-clip:text;background-clip:text;color:transparent;
+    }
+    .auth-sub{color:var(--muted);font-size:14px;line-height:1.5;margin:0 0 6px}
+    .auth-field{display:block;text-align:left;color:var(--muted);font-size:13px;margin:18px 0 8px}
+    .auth-input{
+      width:100%;padding:15px 12px;border-radius:16px;border:1px solid var(--line-2);
+      background:var(--input-bg);color:var(--text);font-family:var(--mono);
+      font-size:clamp(16px,5vw,20px);letter-spacing:1.5px;text-align:center;outline:none;
+    }
+    .auth-input:focus{border-color:var(--accent);box-shadow:var(--glow)}
+    .auth-btn{
+      width:100%;padding:14px 16px;margin-top:12px;border:0;border-radius:16px;cursor:pointer;
+      background:var(--grad-send);color:var(--send-text);font-weight:700;font-size:16px;
+      font-family:var(--font);transition:transform var(--ease),filter var(--ease);
+    }
+    .auth-btn:active{transform:scale(.985);filter:brightness(1.08)}
+    .auth-btn:disabled{opacity:.55;cursor:wait}
+    .auth-btn.secondary{background:transparent;border:1px solid var(--line-2);color:var(--text)}
+    .auth-link{display:block;width:100%;margin-top:14px;border:0;background:none;color:var(--accent);font-size:14px;cursor:pointer;font-family:var(--font)}
+    .auth-link:hover{text-decoration:underline}
+    .auth-code{
+      margin-top:16px;padding:16px 12px;border:1px dashed var(--line-2);border-radius:16px;
+      background:var(--accent-soft);font-family:var(--mono);font-size:clamp(16px,4.6vw,21px);
+      letter-spacing:1px;word-break:break-all;color:var(--text);
+    }
+    .auth-actions{display:flex;gap:10px}
+    .auth-actions .auth-btn{margin-top:10px}
+    .auth-warn{color:var(--warn);font-size:13px;line-height:1.45;margin:14px 0 0}
+    .auth-error{color:var(--bad);font-size:14px;margin-top:14px;line-height:1.4}
+    .auth-hidden{display:none!important}
+    .account-line{color:var(--muted-2);font-size:12px;margin-right:auto}
   </style>
 </head>
 <body>
@@ -817,6 +869,44 @@
   <div class="orb a"></div>
   <div class="orb b"></div>
   <div class="orb c"></div>
+
+  <!-- ===================== LOGIN ===================== -->
+  <div class="auth-gate" id="authGate" hidden>
+    <div class="auth-card" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <div class="auth-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+          <path d="M12 2l2.2 5 5 .8-3.8 3.7.9 5.3-4.3-2.4L7.7 16.8l.9-5.3L4.8 7.8l5-.8L12 2Z"/>
+          <path d="M19 15l.8 1.8 1.8.8-1.8.8L19 20.2l-.8-1.8-1.8-.8 1.8-.8.8-1.8Z"/>
+        </svg>
+      </div>
+      <h2 id="authTitle">NEXUS AI</h2>
+      <p class="auth-sub" id="authSub">Acesso restrito. Entre com sua senha ou crie uma conta.</p>
+
+      <div id="authLoginPanel">
+        <label class="auth-field" for="authCode">Senha de acesso</label>
+        <input class="auth-input" id="authCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="0000-0000-0000-0000-0000" maxlength="24" />
+        <button class="auth-btn" id="authLoginBtn" type="button">Entrar</button>
+        <button class="auth-link" id="authGoRegister" type="button">Criar conta</button>
+      </div>
+
+      <div id="authRegisterPanel" class="auth-hidden">
+        <p class="auth-sub">Vamos gerar uma <b>senha única</b> para sua conta. É com ela que você entra nas próximas vezes.</p>
+        <button class="auth-btn" id="authGenerateBtn" type="button">Gerar senha</button>
+        <div id="authNewCodeBox" class="auth-hidden">
+          <div class="auth-code" id="authNewCode">—</div>
+          <div class="auth-actions">
+            <button class="auth-btn secondary" id="authCopyBtn" type="button">Copiar</button>
+            <button class="auth-btn secondary" id="authDownloadBtn" type="button">Baixar senha</button>
+          </div>
+          <p class="auth-warn">Baixe ou anote agora. Se perder a senha, não há como recuperar o acesso.</p>
+          <button class="auth-btn" id="authDoneBtn" type="button">Já salvei, continuar</button>
+        </div>
+        <button class="auth-link" id="authGoLogin" type="button">Voltar para o login</button>
+      </div>
+
+      <div class="auth-error auth-hidden" id="authError" role="alert"></div>
+    </div>
+  </div>
 
   <div class="app">
     <aside class="panel sidebar">
@@ -1093,7 +1183,9 @@
       </div>
 
       <div class="dialog-foot">
+        <span class="account-line" id="accountLabel"></span>
         <span class="save-state" id="saveState"></span>
+        <button class="btn" id="logoutBtn" type="button" hidden>Sair da conta</button>
         <button class="btn" id="resetSettings" type="button">Restaurar</button>
         <button class="btn primary" id="saveSettings" type="button">Salvar</button>
       </div>
@@ -1149,6 +1241,24 @@
     const modelPill = document.getElementById('modelPill');
     const modelTag = document.getElementById('modelTag');
     const topMeta = document.getElementById('topMeta');
+
+    const authGate = document.getElementById('authGate');
+    const authSub = document.getElementById('authSub');
+    const authLoginPanel = document.getElementById('authLoginPanel');
+    const authRegisterPanel = document.getElementById('authRegisterPanel');
+    const authCode = document.getElementById('authCode');
+    const authLoginBtn = document.getElementById('authLoginBtn');
+    const authGoRegister = document.getElementById('authGoRegister');
+    const authGoLogin = document.getElementById('authGoLogin');
+    const authGenerateBtn = document.getElementById('authGenerateBtn');
+    const authNewCodeBox = document.getElementById('authNewCodeBox');
+    const authNewCode = document.getElementById('authNewCode');
+    const authCopyBtn = document.getElementById('authCopyBtn');
+    const authDownloadBtn = document.getElementById('authDownloadBtn');
+    const authDoneBtn = document.getElementById('authDoneBtn');
+    const authErrorEl = document.getElementById('authError');
+    const logoutBtn = document.getElementById('logoutBtn');
+    const accountLabel = document.getElementById('accountLabel');
 
     const modal = document.getElementById('settingsModal');
     const closeSettings = document.getElementById('closeSettings');
@@ -1979,6 +2089,7 @@
     async function loadConfig() {
       try {
         const r = await fetch('/api/config', { cache: 'no-store' });
+        if (r.status === 401) { location.reload(); return; }
         const data = await r.json();
         cfg = data;
         renderEnv(data.env);
@@ -2881,13 +2992,197 @@
       btn.addEventListener('click', () => send(btn.getAttribute('data-prompt') || btn.textContent.trim()));
     });
 
+    /* ---------------- login ---------------- */
+    const authState = { enabled: false, account: '', code: '' };
+    let appStarted = false;
+
+    function authError(msg) {
+      authErrorEl.textContent = msg;
+      authErrorEl.classList.remove('auth-hidden');
+    }
+
+    function authClearError() {
+      authErrorEl.textContent = '';
+      authErrorEl.classList.add('auth-hidden');
+    }
+
+    function setAuthBusy(btn, busy) {
+      if (!btn) return;
+      btn.disabled = !!busy;
+    }
+
+    function formatCodeInput(value) {
+      const digits = (value || '').replace(/\D/g, '').slice(0, 20);
+      return digits.replace(/(\d{4})(?=\d)/g, '$1-');
+    }
+
+    function finishAuth() {
+      authGate.hidden = true;
+      if (authState.enabled) {
+        logoutBtn.hidden = false;
+        accountLabel.textContent = authState.account ? 'Conta •••• ' + authState.account : '';
+      }
+      bootApp();
+    }
+
+    function bootApp() {
+      if (appStarted) return;
+      appStarted = true;
+      applyTheme(document.documentElement.getAttribute('data-theme') || 'neon', false);
+      initChat();
+      autoResize();
+      loadConfig();
+      loadModels();
+      setInterval(loadConfig, 20000);
+    }
+
+    async function doLogin() {
+      const code = (authCode.value || '').replace(/\D/g, '');
+      authClearError();
+      if (code.length !== 20) {
+        authError('Digite os 20 números da senha de acesso.');
+        return;
+      }
+      setAuthBusy(authLoginBtn, true);
+      try {
+        const r = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          authError(data.error || 'Não foi possível entrar.');
+          return;
+        }
+        authState.account = data.account || code.slice(-4);
+        finishAuth();
+      } catch (e) {
+        authError('Sem conexão com o servidor. Tente novamente.');
+      } finally {
+        setAuthBusy(authLoginBtn, false);
+      }
+    }
+
+    async function doGenerate() {
+      authClearError();
+      setAuthBusy(authGenerateBtn, true);
+      try {
+        const r = await fetch('/api/auth/register', { method: 'POST' });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          authError(data.error || 'Não foi possível criar a conta.');
+          return;
+        }
+        authState.code = data.code;
+        authState.account = data.account || data.code.slice(-4);
+        authNewCode.textContent = data.formatted;
+        authNewCodeBox.classList.remove('auth-hidden');
+        authGenerateBtn.classList.add('auth-hidden');
+        authGoLogin.classList.add('auth-hidden');
+        if (authNewCodeBox.scrollIntoView) authNewCodeBox.scrollIntoView({ block: 'nearest' });
+      } catch (e) {
+        authError('Sem conexão com o servidor. Tente novamente.');
+      } finally {
+        setAuthBusy(authGenerateBtn, false);
+      }
+    }
+
+    function downloadCode() {
+      const code = authState.code;
+      if (!code) return;
+      const pretty = code.replace(/(\d{4})(?=\d)/g, '$1-');
+      const text = [
+        'NEXUS AI — senha de acesso',
+        '==========================',
+        '',
+        'Conta: •••• ' + code.slice(-4),
+        'Senha: ' + pretty,
+        '',
+        'Guarde este arquivo. É a única forma de entrar novamente.',
+        'Acesse: ' + location.origin,
+        '',
+        'Gerada em: ' + new Date().toLocaleString('pt-BR'),
+        '',
+      ].join('\n');
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'nexus-senha-' + code.slice(-4) + '.txt';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      toast('Senha baixada. Guarde o arquivo.');
+    }
+
+    async function copyCode() {
+      const code = authState.code;
+      if (!code) return;
+      const pretty = code.replace(/(\d{4})(?=\d)/g, '$1-');
+      try {
+        await navigator.clipboard.writeText(pretty);
+      } catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = pretty;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch (err) {}
+        ta.remove();
+      }
+      authCopyBtn.textContent = 'Copiado!';
+      setTimeout(() => { authCopyBtn.textContent = 'Copiar'; }, 1600);
+    }
+
+    async function initAuth() {
+      try {
+        const r = await fetch('/api/auth/me', { cache: 'no-store' });
+        if (r.status === 404) { finishAuth(); return; }
+        if (!r.ok) throw new Error('http ' + r.status);
+        const me = await r.json();
+        authState.enabled = !!me.enabled;
+        authState.account = me.account || '';
+        if (me.authenticated) { finishAuth(); return; }
+        authGate.hidden = false;
+        authSub.textContent = 'Acesso restrito. Entre com sua senha ou crie uma conta.';
+        setTimeout(() => authCode.focus(), 150);
+      } catch (e) {
+        authGate.hidden = false;
+        authError('Não foi possível conectar ao servidor. Recarregue a página.');
+      }
+    }
+
+    authCode.addEventListener('input', () => {
+      authCode.value = formatCodeInput(authCode.value);
+    });
+    authCode.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); doLogin(); }
+    });
+    authLoginBtn.addEventListener('click', doLogin);
+    authGoRegister.addEventListener('click', () => {
+      authClearError();
+      authLoginPanel.classList.add('auth-hidden');
+      authRegisterPanel.classList.remove('auth-hidden');
+    });
+    authGoLogin.addEventListener('click', () => {
+      authClearError();
+      authRegisterPanel.classList.add('auth-hidden');
+      authLoginPanel.classList.remove('auth-hidden');
+    });
+    authGenerateBtn.addEventListener('click', doGenerate);
+    authCopyBtn.addEventListener('click', copyCode);
+    authDownloadBtn.addEventListener('click', downloadCode);
+    authDoneBtn.addEventListener('click', finishAuth);
+    logoutBtn.addEventListener('click', async () => {
+      try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
+      location.reload();
+    });
+
     /* ---------------- boot ---------------- */
-    applyTheme(document.documentElement.getAttribute('data-theme') || 'neon', false);
-    initChat();
-    autoResize();
-    loadConfig();
-    loadModels();
-    setInterval(loadConfig, 20000);
+    initAuth();
   </script>
 </body>
 </html>

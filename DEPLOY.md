@@ -77,6 +77,8 @@ do Render — a chave não aparece no terminal nem no chat.
 | `NEXUS_MAX_TOOLS` | `read` | Teto de ferramentas: `off`, `read` ou `full`. |
 | `NEXUS_WORKDIR` | `/app/workspace` | Pasta sandbox das ferramentas de arquivo. |
 | `NEXUS_PASSWORD` | vazio | Se definida, exige senha (HTTP Basic) no site inteiro. |
+| `NEXUS_AUTH` | `1` no `render.yaml` | Liga o login por conta (criar conta + senha numérica). |
+| `NEXUS_SECRET` | — | **Obrigatória com o login.** Assina as senhas e as sessões; sem ela, tudo é perdido a cada reinício. |
 
 ## 4. O que muda no modo hospedado
 
@@ -88,13 +90,38 @@ do Render — a chave não aparece no terminal nem no chat.
 - O painel de configurações continua funcionando para modelo, temperatura,
   tokens e prompt (salvos em `settings.json`, efêmero).
 
-## 5. Segurança (site aberto)
+## 4b. Login por conta (`NEXUS_AUTH=1`)
 
-Como você optou por não usar senha, **qualquer pessoa com a URL** pode conversar
-e gastar créditos da sua chave. Recomendações:
+Com o login ligado, o site pede uma senha antes de liberar o chat:
 
+- **Criar conta** → **Gerar senha**: o servidor emite uma senha numérica única
+  de 20 dígitos (ex.: `1234-5678-9012-3456-7890`), assinada com `NEXUS_SECRET`;
+- a pessoa pode **copiar** ou **baixar** a senha em `.txt`;
+- nas próximas visitas, entra com essa senha; a sessão dura 30 dias;
+- **Sair da conta** fica no rodapé das Configurações.
+
+Detalhes:
+
+- Não há e-mail nem recuperação: quem perder a senha perde o acesso (por isso o
+  download). A sessão do navegador continua válida por 30 dias.
+- As senhas são validadas por assinatura (HMAC), sem banco de dados: sobrevivem a
+  reinícios e deploys **desde que `NEXUS_SECRET` não mude**.
+- Trocar `NEXUS_SECRET` invalida todas as senhas e sessões emitidas antes.
+- Qualquer visitante pode criar uma conta — é uma porta de entrada, não uma
+  verificação de identidade.
+- Sem sessão, as APIs respondem `401`; só `/api/health` e `/api/auth/*` são
+  públicas.
+
+## 5. Segurança
+
+Com o login ligado, só quem tem uma senha entra. Ainda assim:
+
+- A senha numérica é um segredo: quem tiver uma, entra. Não compartilhe.
 - Use um modelo `:free` ou coloque limite de crédito na OpenRouter.
 - Acompanhe o uso em https://openrouter.ai/activity.
+- **Revogue a API key do Render** depois de configurar o serviço.
+- Se quiser fechar ainda mais, defina `NEXUS_PASSWORD` (HTTP Basic) além do
+  login por conta.
 - Se quiser fechar depois, defina `NEXUS_PASSWORD` no Render e faça redeploy —
   o site passa a pedir usuário (qualquer) + essa senha.
 

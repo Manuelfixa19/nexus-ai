@@ -9,17 +9,21 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import json
 import os
+import re
+import secrets
 import shutil
 import sys
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import requests
-from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
+from flask import Flask, Response, jsonify, request, send_from_directory, session, stream_with_context
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -58,6 +62,18 @@ if MAX_TOOLS not in {"off", "read", "full"}:
 
 # Senha opcional (HTTP Basic). Vazio = site aberto.
 PASSWORD = os.getenv("NEXUS_PASSWORD", "").strip()
+
+# Login por conta (senha numérica gerada). Ligue com NEXUS_AUTH=1.
+AUTH_ENABLED = os.getenv("NEXUS_AUTH", "").strip().lower() in {"1", "true", "yes", "on"}
+AUTH_SECRET = os.getenv("NEXUS_SECRET", "").strip()
+if not AUTH_SECRET:
+    if AUTH_ENABLED:
+        print(
+            "AVISO: NEXUS_AUTH=1 sem NEXUS_SECRET; as senhas emitidas e as sessões "
+            "serão perdidas a cada reinício do servidor.",
+            file=sys.stderr,
+        )
+    AUTH_SECRET = secrets.token_hex(32)
 
 MAX_ATTACHMENTS = 4
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -307,6 +323,101 @@ _settings = load_settings()
 app = Flask(__name__, static_folder="web", static_url_path="")
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
 
+app.secret_key = AUTH_SECRET
+app.config.update(
+    SESSION_COOKIE_NAME="nexus_session",
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=HOSTED,
+    PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+)
+
+# Senha de acesso = 10 dígitos aleatórios + 10 dígitos de assinatura HMAC.
+# Não precisa de banco: qualquer senha válida só pode ter sido emitida pelo
+# servidor, e o segredo (NEXUS_SECRET) mantém isso entre reinícios.
+CODE_BODY_DIGITS = 10
+CODE_SIG_DIGITS = 10
+CODE_TOTAL_DIGITS = CODE_BODY_DIGITS + CODE_SIG_DIGITS
+
+LOGIN_WINDOW = 600
+LOGIN_MAX_FAILS = 10
+_login_failures: dict[str, list[float]] = {}
+
+
+def _code_signature(body: str) -> str:
+    digest = hmac.new(
+        AUTH_SECRET.encode("utf-8"), body.encode("utf-8"), hashlib.sha256
+    ).digest()
+    value = int.from_bytes(digest, "big") % (10 ** CODE_SIG_DIGITS)
+    return str(value).zfill(CODE_SIG_DIGITS)
+
+
+def generate_access_code() -> str:
+    body = "".join(secrets.choice("0123456789") for _ in range(CODE_BODY_DIGITS))
+    return body + _code_signature(body)
+
+
+def normalize_code(raw) -> str:
+    return re.sub(r"\D", "", raw or "")
+
+
+def verify_access_code(code: str) -> bool:
+    if len(code) != CODE_TOTAL_DIGITS:
+        return False
+    body = code[:CODE_BODY_DIGITS]
+    return hmac.compare_digest(_code_signature(body), code[CODE_BODY_DIGITS:])
+
+
+def format_code(code: str) -> str:
+    return "-".join(code[i : i + 4] for i in range(0, len(code), 4))
+
+
+def _client_ip() -> str:
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.remote_addr or "?"
+
+
+def _login_blocked(ip: str) -> bool:
+    now = time.time()
+    with _lock:
+        recent = [t for t in _login_failures.get(ip, []) if now - t < LOGIN_WINDOW]
+        _login_failures[ip] = recent
+        return len(recent) >= LOGIN_MAX_FAILS
+
+
+def _login_failed(ip: str) -> None:
+    with _lock:
+        _login_failures.setdefault(ip, []).append(time.time())
+
+
+def _login_succeeded(ip: str) -> None:
+    with _lock:
+        _login_failures.pop(ip, None)
+
+
+AUTH_PUBLIC_PATHS = {
+    "/api/health",
+    "/api/auth/me",
+    "/api/auth/login",
+    "/api/auth/register",
+    "/api/auth/logout",
+}
+
+
+@app.before_request
+def _auth_guard():
+    """Protege as APIs quando o login está ligado (NEXUS_AUTH=1)."""
+    if not AUTH_ENABLED or request.method == "OPTIONS":
+        return None
+    path = request.path
+    if not path.startswith("/api/") or path in AUTH_PUBLIC_PATHS:
+        return None
+    if not session.get("nexus_auth"):
+        return jsonify({"error": "Faça login para continuar.", "code": "auth_required"}), 401
+    return None
+
 
 @app.before_request
 def _require_password():
@@ -331,6 +442,61 @@ def index():
 @app.get("/api/health")
 def health():
     return jsonify({"ok": True, "time": int(time.time())})
+
+
+@app.get("/api/auth/me")
+def auth_me():
+    authenticated = (not AUTH_ENABLED) or bool(session.get("nexus_auth"))
+    return jsonify({
+        "enabled": AUTH_ENABLED,
+        "authenticated": authenticated,
+        "account": session.get("nexus_account") or "",
+    })
+
+
+@app.post("/api/auth/register")
+def auth_register():
+    if not AUTH_ENABLED:
+        return jsonify({"error": "O login está desativado neste servidor."}), 400
+    code = generate_access_code()
+    session.permanent = True
+    session["nexus_auth"] = True
+    session["nexus_account"] = code[-4:]
+    return jsonify({
+        "ok": True,
+        "code": code,
+        "formatted": format_code(code),
+        "account": code[-4:],
+    })
+
+
+@app.post("/api/auth/login")
+def auth_login():
+    if not AUTH_ENABLED:
+        return jsonify({"ok": True, "enabled": False})
+    ip = _client_ip()
+    if _login_blocked(ip):
+        return jsonify({
+            "error": "Muitas tentativas. Aguarde alguns minutos e tente de novo."
+        }), 429
+    data = request.get_json(silent=True) or {}
+    code = normalize_code(data.get("code"))
+    if not verify_access_code(code):
+        _login_failed(ip)
+        return jsonify({
+            "error": "Senha inválida. Confira os números e tente novamente."
+        }), 401
+    _login_succeeded(ip)
+    session.permanent = True
+    session["nexus_auth"] = True
+    session["nexus_account"] = code[-4:]
+    return jsonify({"ok": True, "account": code[-4:]})
+
+
+@app.post("/api/auth/logout")
+def auth_logout():
+    session.clear()
+    return jsonify({"ok": True})
 
 
 @app.get("/api/config")
