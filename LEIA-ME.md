@@ -141,6 +141,25 @@ liberar o chat:
 Não há e-mail nem recuperação: sem a senha (ou o arquivo baixado), não dá para
 entrar de novo. Trocar o `NEXUS_SECRET` invalida todas as senhas já emitidas.
 
+## Sua própria chave OpenRouter
+
+No site hospedado, cada conta usa **a própria chave** da OpenRouter — a chave
+do dono não é usada para outras pessoas. Sem chave conectada, o chat fica
+bloqueado e a tela avisa.
+
+No Termux, a ferramenta `nexus` faz o caminho completo: pergunta se você tem
+conta na OpenRouter (se não tiver, mostra o link para criar), valida sua
+chave de verdade, cria sua conta no site e entrega a senha já com a chave
+conectada:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/instalar-nexus.sh | bash
+nexus
+```
+
+Também dá para colar a chave direto no site, em **Configurações → Sua chave
+OpenRouter**. A chave fica criptografada apenas na sua sessão.
+
 ## Celular no site hospedado (ponte)
 
 O site na nuvem não acessa o `/sdcard` sozinho. Rode a ponte no Termux:

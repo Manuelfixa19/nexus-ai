@@ -24,6 +24,12 @@ from pathlib import Path
 
 import requests
 try:
+    from Crypto.Cipher import AES
+    from Crypto.Random import get_random_bytes
+except Exception:  # sem a dependência, o cofre de chaves fica indisponível
+    AES = None
+    get_random_bytes = None
+try:
     from flask_sock import Sock
 except Exception:  # dependência opcional (só usada na ponte do celular)
     Sock = None
@@ -54,7 +60,9 @@ try:
 except Exception:
     pass
 
-API_KEY = os.getenv("OPENROUTER_KEY", "").strip()
+# Chave global. No modo hospedado ela é IGNORADA: cada conta usa a própria
+# chave. Localmente (sem NEXUS_HOSTED) ela serve de conveniência para testes.
+OWNER_KEY = os.getenv("OPENROUTER_KEY", "").strip()
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
 
 # Modo hospedado (Render/Docker): restringe as capacidades perigosas.
@@ -79,6 +87,26 @@ if not AUTH_SECRET:
             file=sys.stderr,
         )
     AUTH_SECRET = secrets.token_hex(32)
+
+# Cofre das chaves OpenRouter dos usuários. A chave é criptografada com um
+# segredo derivado e guardada apenas no cookie de sessão (não em banco/log).
+KEY_SECRET = os.getenv("NEXUS_KEY_SECRET", "").strip() or AUTH_SECRET
+_KEY_MATERIAL = (
+    hashlib.sha256(("nexus-key-vault:" + KEY_SECRET).encode("utf-8")).digest()
+    if AES is not None
+    else None
+)
+
+CLAIM_TTL = timedelta(days=30)
+SESSION_KEY = "nexus_or_key"
+SESSION_KEY_INFO = "nexus_or_key_info"
+
+if HOSTED and OWNER_KEY:
+    print(
+        "AVISO: OPENROUTER_KEY está definida, mas no modo hospedado ela é "
+        "ignorada. Cada conta deve conectar a própria chave.",
+        file=sys.stderr,
+    )
 
 # Ponte com o celular (Termux). O celular conecta de dentro pra fora via WSS.
 DEVICE_KEY = os.getenv("NEXUS_DEVICE_KEY", "").strip()   # chave que o dono digita no site
@@ -384,6 +412,138 @@ def format_code(code: str) -> str:
     return "-".join(code[i : i + 4] for i in range(0, len(code), 4))
 
 
+def mask_key(key: str) -> str:
+    key = (key or "").strip()
+    if len(key) < 12:
+        return "…"
+    return key[:12] + "…" + key[-4:]
+
+
+def validate_openrouter_key(key: str):
+    """Confere a chave direto na OpenRouter.
+
+    Retorna (True, info) se válida, (False, erro) se inválida e
+    (None, erro) quando não deu para verificar agora.
+    """
+    key = (key or "").strip()
+    if not key.startswith("sk-or-") or len(key) < 40:
+        return False, {"error": "Isso não parece uma chave da OpenRouter (deve começar com sk-or-)."}
+    try:
+        r = requests.get(
+            f"{BASE_URL}/key",
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=25,
+        )
+    except requests.RequestException:
+        return None, {"error": "Não consegui falar com a OpenRouter agora. Tente de novo."}
+    if r.status_code == 200:
+        try:
+            data = (r.json() or {}).get("data") or {}
+        except Exception:
+            data = {}
+        if data.get("is_management_key") or data.get("is_provisioning_key"):
+            return False, {
+                "error": "Essa é uma chave de gerenciamento. Crie uma chave normal em openrouter.ai/keys."
+            }
+        info = {
+            "label": str(data.get("label") or "")[:120],
+            "limit": data.get("limit"),
+            "limit_remaining": data.get("limit_remaining"),
+            "usage": data.get("usage"),
+            "is_free_tier": bool(data.get("is_free_tier")),
+            "free_model_daily_requests": data.get("free_model_daily_requests") or {},
+            "checked_at": int(time.time()),
+        }
+        return True, info
+    if r.status_code in (401, 403):
+        return False, {"error": "A OpenRouter recusou esta chave. Ela é inválida, foi apagada ou expirou."}
+    if r.status_code == 429:
+        return None, {"error": "A OpenRouter pediu para esperar um pouco. Tente em alguns minutos."}
+    return None, {"error": f"A OpenRouter respondeu {r.status_code}. Tente de novo."}
+
+
+def _encrypt_text(text: str) -> str:
+    """AES-256-GCM. Formato do token: v1.<base64url(nonce(12) + tag(16) + ciphertext)>."""
+    if AES is None or _KEY_MATERIAL is None:
+        raise RuntimeError("criptografia de chaves indisponível no servidor")
+    nonce = get_random_bytes(12)
+    cipher = AES.new(_KEY_MATERIAL, AES.MODE_GCM, nonce=nonce)
+    ciphertext, tag = cipher.encrypt_and_digest(text.encode("utf-8"))
+    return "v1." + base64.urlsafe_b64encode(nonce + tag + ciphertext).decode("ascii")
+
+
+def _decrypt_text(token: str) -> str:
+    if AES is None or _KEY_MATERIAL is None or not token:
+        return ""
+    try:
+        version, encoded = str(token).split(".", 1)
+        if version != "v1":
+            return ""
+        blob = base64.urlsafe_b64decode(encoded.encode("ascii"))
+        nonce, tag, ciphertext = blob[:12], blob[12:28], blob[28:]
+        cipher = AES.new(_KEY_MATERIAL, AES.MODE_GCM, nonce=nonce)
+        raw = cipher.decrypt_and_verify(ciphertext, tag)
+        return raw.decode("utf-8")
+    except Exception:
+        return ""
+
+
+def make_key_claim(account_id: str, key: str) -> str:
+    payload = json.dumps(
+        {
+            "v": 1,
+            "a": account_id,
+            "k": key,
+            "exp": int(time.time() + CLAIM_TTL.total_seconds()),
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return _encrypt_text(payload)
+
+
+def read_key_claim(token: str) -> dict | None:
+    raw = _decrypt_text(token)
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get("v") != 1:
+        return None
+    account_id = str(data.get("a") or "")
+    key = str(data.get("k") or "")
+    exp = data.get("exp")
+    if not account_id or not key:
+        return None
+    if isinstance(exp, (int, float)) and time.time() > float(exp):
+        return None
+    return {"account_id": account_id, "key": key}
+
+
+def set_session_key(key: str, info: dict | None = None) -> None:
+    session[SESSION_KEY] = _encrypt_text(key)
+    session[SESSION_KEY_INFO] = info or {}
+
+
+def current_api_key() -> str:
+    """Chave da conta logada. No modo hospedado não existe fallback global."""
+    token = session.get(SESSION_KEY)
+    if token:
+        key = _decrypt_text(str(token))
+        if key:
+            return key
+    if not HOSTED and OWNER_KEY:
+        return OWNER_KEY
+    return ""
+
+
+def current_key_info() -> dict:
+    info = session.get(SESSION_KEY_INFO)
+    return info if isinstance(info, dict) else {}
+
+
 def _client_ip() -> str:
     forwarded = request.headers.get("X-Forwarded-For", "")
     if forwarded:
@@ -407,6 +567,24 @@ def _login_failed(ip: str) -> None:
 def _login_succeeded(ip: str) -> None:
     with _lock:
         _login_failures.pop(ip, None)
+
+
+TOOL_WINDOW = 3600
+TOOL_MAX_ACCOUNTS = 6
+_tool_calls: dict[str, list[float]] = {}
+
+
+def _tool_rate_ok(ip: str) -> bool:
+    now = time.time()
+    with _lock:
+        recent = [t for t in _tool_calls.get(ip, []) if now - t < TOOL_WINDOW]
+        _tool_calls[ip] = recent
+        return len(recent) < TOOL_MAX_ACCOUNTS
+
+
+def _tool_rate_add(ip: str) -> None:
+    with _lock:
+        _tool_calls.setdefault(ip, []).append(time.time())
 
 
 class DeviceBridge:
@@ -578,6 +756,7 @@ AUTH_PUBLIC_PATHS = {
     "/api/auth/login",
     "/api/auth/register",
     "/api/auth/logout",
+    "/api/tool/register",
 }
 
 
@@ -626,6 +805,7 @@ def auth_me():
         "enabled": AUTH_ENABLED,
         "authenticated": authenticated,
         "account": session.get("nexus_account") or "",
+        "hasKey": bool(current_api_key()),
     })
 
 
@@ -636,6 +816,7 @@ def auth_register():
     code = generate_access_code()
     session.permanent = True
     session["nexus_auth"] = True
+    session["nexus_account_id"] = code[:CODE_BODY_DIGITS]
     session["nexus_account"] = code[-4:]
     return jsonify({
         "ok": True,
@@ -664,6 +845,7 @@ def auth_login():
     _login_succeeded(ip)
     session.permanent = True
     session["nexus_auth"] = True
+    session["nexus_account_id"] = code[:CODE_BODY_DIGITS]
     session["nexus_account"] = code[-4:]
     return jsonify({"ok": True, "account": code[-4:]})
 
@@ -672,6 +854,108 @@ def auth_login():
 def auth_logout():
     session.clear()
     return jsonify({"ok": True})
+
+
+def _key_payload(key: str, info: dict | None = None) -> dict:
+    return {
+        "ok": True,
+        "hasKey": True,
+        "account": session.get("nexus_account") or "",
+        "keyMasked": mask_key(key),
+        "keyInfo": info or current_key_info(),
+    }
+
+
+@app.get("/api/account/key")
+def account_key_get():
+    key = current_api_key()
+    if not key:
+        return jsonify({"ok": True, "hasKey": False, "keyMasked": "", "keyInfo": {}})
+    return jsonify(_key_payload(key))
+
+
+@app.post("/api/account/key")
+def account_key_set():
+    ip = "key:" + _client_ip()
+    if _login_blocked(ip):
+        return jsonify({"error": "Muitas tentativas. Aguarde alguns minutos."}), 429
+    data = request.get_json(silent=True) or {}
+    key = str(data.get("key") or "").strip()
+    if not key or len(key) > 200:
+        _login_failed(ip)
+        return jsonify({"error": "Cole uma chave da OpenRouter."}), 400
+    ok, info = validate_openrouter_key(key)
+    if ok is not True:
+        _login_failed(ip)
+        return jsonify({"error": info.get("error") or "Chave inválida."}), (401 if ok is False else 502)
+    _login_succeeded(ip)
+    session.permanent = True
+    set_session_key(key, info)
+    return jsonify(_key_payload(key, info))
+
+
+@app.delete("/api/account/key")
+def account_key_delete():
+    session.pop(SESSION_KEY, None)
+    session.pop(SESSION_KEY_INFO, None)
+    return jsonify({"ok": True, "hasKey": False, "keyMasked": "", "keyInfo": {}})
+
+
+@app.post("/api/account/key/import")
+def account_key_import():
+    data = request.get_json(silent=True) or {}
+    claim = str(data.get("claim") or "").strip()
+    if not claim or len(claim) > 4096:
+        return jsonify({"error": "Código de conexão inválido."}), 400
+    payload = read_key_claim(claim)
+    if not payload:
+        return jsonify({"error": "Código de conexão inválido ou expirado. Rode a ferramenta de novo."}), 400
+    account_id = session.get("nexus_account_id")
+    if AUTH_ENABLED and not account_id:
+        return jsonify({"error": "Entre com sua senha antes de conectar a chave."}), 401
+    if AUTH_ENABLED and not hmac.compare_digest(str(account_id), payload["account_id"]):
+        return jsonify({
+            "error": "Esse código pertence a outra conta. Entre com a senha que a ferramenta mostrou."
+        }), 403
+    key = payload["key"]
+    ok, info = validate_openrouter_key(key)
+    if ok is not True:
+        return jsonify({"error": info.get("error") or "Não consegui validar a chave."}), (401 if ok is False else 502)
+    session.permanent = True
+    set_session_key(key, info)
+    return jsonify(_key_payload(key, info))
+
+
+@app.post("/api/tool/register")
+def tool_register():
+    ip = _client_ip()
+    if not _tool_rate_ok(ip):
+        return jsonify({
+            "error": "Muitas contas criadas deste aparelho. Tente de novo em uma hora."
+        }), 429
+    data = request.get_json(silent=True) or {}
+    key = str(data.get("key") or "").strip()
+    if not key or len(key) > 200:
+        return jsonify({"error": "Cole uma chave da OpenRouter.", "code": "invalid_key"}), 400
+    _tool_rate_add(ip)
+    ok, info = validate_openrouter_key(key)
+    if ok is not True:
+        return jsonify({
+            "error": info.get("error") or "Chave inválida.",
+            "code": "invalid_key" if ok is False else "key_check_failed",
+        }), (401 if ok is False else 502)
+    code = generate_access_code()
+    account_id = code[:CODE_BODY_DIGITS]
+    claim = make_key_claim(account_id, key)
+    return jsonify({
+        "ok": True,
+        "code": code,
+        "formatted": format_code(code),
+        "account": code[-4:],
+        "account_id": account_id,
+        "claim": claim,
+        "key_info": info,
+    })
 
 
 @app.get("/api/device/status")
@@ -772,9 +1056,13 @@ if sock is not None:
 def config():
     with _lock:
         data = settings_for_request(_settings)
+    key = current_api_key()
     return jsonify({
         "model": data["model"],
-        "hasKey": bool(API_KEY),
+        "hasKey": bool(key),
+        "keyMasked": mask_key(key) if key else "",
+        "keyInfo": current_key_info() if key else {},
+        "keyRequired": True,
         "tools": data["tools"],
         "temperature": data["temperature"],
         "maxTokens": data["max_tokens"],
@@ -820,7 +1108,9 @@ def models():
         return jsonify({"models": cached, "cached": True})
 
     try:
-        r = requests.get(f"{BASE_URL}/models", timeout=25)
+        models_key = current_api_key()
+        model_headers = {"Authorization": f"Bearer {models_key}"} if models_key else {}
+        r = requests.get(f"{BASE_URL}/models", headers=model_headers, timeout=25)
         r.raise_for_status()
         raw = r.json().get("data") or []
         parsed = []
@@ -863,8 +1153,9 @@ def models():
 
 @app.post("/api/test-model")
 def test_model():
-    if not API_KEY:
-        return jsonify({"ok": False, "error": "OPENROUTER_KEY não configurada no .env"})
+    key = current_api_key()
+    if not key:
+        return jsonify({"ok": False, "error": "Conecte sua chave OpenRouter nas Configurações."})
 
     data = request.get_json(silent=True) or {}
     model = (data.get("model") or "").strip()
@@ -877,7 +1168,7 @@ def test_model():
         r = requests.post(
             f"{BASE_URL}/chat/completions",
             headers={
-                "Authorization": f"Bearer {API_KEY}",
+                "Authorization": f"Bearer {key}",
                 "Content-Type": "application/json",
                 "HTTP-Referer": "http://localhost:8080",
                 "X-Title": "NEXUS AI test",
@@ -1108,7 +1399,7 @@ def _stream_decision(s: str) -> str:
     return "wait" if len(s) < 1200 else "flush"
 
 
-def _open_stream(messages, settings, model):
+def _open_stream(messages, settings, model, key):
     payload = {
         "model": model,
         "messages": messages,
@@ -1117,7 +1408,7 @@ def _open_stream(messages, settings, model):
         "stream": True,
     }
     headers = {
-        "Authorization": f"Bearer {API_KEY}",
+        "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
         "HTTP-Referer": "http://localhost:8080",
         "X-Title": "NEXUS AI",
@@ -1170,13 +1461,13 @@ def _iter_model_stream(response, state):
             yield text
 
 
-def stream_chat(messages, settings, model):
+def stream_chat(messages, settings, model, key):
     """Gera eventos SSE para o chat, com streaming e ferramentas."""
     steps = []
     for _ in range(6):
         state = {"reasoning": False, "content": False}
         try:
-            response = _open_stream(messages, settings, model)
+            response = _open_stream(messages, settings, model, key)
         except Exception as e:
             yield {"type": "error", "error": str(e)}
             return
@@ -1244,8 +1535,12 @@ def stream_chat(messages, settings, model):
 
 @app.post("/api/chat/stream")
 def chat_stream():
-    if not API_KEY:
-        return jsonify({"error": "OPENROUTER_KEY não configurada no .env"}), 500
+    key = current_api_key()
+    if not key:
+        return jsonify({
+            "error": "Conecte sua chave OpenRouter para conversar.",
+            "code": "no_key",
+        }), 400
 
     data = request.get_json(silent=True) or {}
     user_message = (data.get("message") or "").strip()
@@ -1277,7 +1572,7 @@ def chat_stream():
     def generate():
         yield _sse({"type": "start", "model": model, "tools": settings["tools"]})
         try:
-            for event in stream_chat(messages, settings, model):
+            for event in stream_chat(messages, settings, model, key):
                 yield _sse(event)
         except requests.Timeout:
             yield _sse({"type": "error", "error": "Tempo esgotado ao chamar a API"})
@@ -1294,8 +1589,12 @@ def chat_stream():
 
 @app.post("/api/chat")
 def chat():
-    if not API_KEY:
-        return jsonify({"error": "OPENROUTER_KEY não configurada no .env"}), 500
+    key = current_api_key()
+    if not key:
+        return jsonify({
+            "error": "Conecte sua chave OpenRouter para conversar.",
+            "code": "no_key",
+        }), 400
 
     data = request.get_json(silent=True) or {}
     user_message = (data.get("message") or "").strip()
@@ -1332,7 +1631,7 @@ def chat():
             "temperature": settings["temperature"],
         }
         headers = {
-            "Authorization": f"Bearer {API_KEY}",
+            "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
             "HTTP-Referer": "http://localhost:8080",
             "X-Title": "NEXUS AI",

@@ -112,6 +112,27 @@ Detalhes:
 - Sem sessão, as APIs respondem `401`; só `/api/health` e `/api/auth/*` são
   públicas.
 
+## 4b2. Chave OpenRouter por conta
+
+No modo hospedado, **a chave global `OPENROUTER_KEY` é ignorada**: ninguém usa
+a chave do dono. Cada conta conecta a própria chave, que é validada na
+OpenRouter (`GET /api/v1/key`) e guardada criptografada (AES-256-GCM) apenas
+no cookie da sessão — sem banco e sem aparecer em logs.
+
+- Sem chave conectada, o chat responde erro `no_key` e a tela mostra o aviso.
+- Em outro navegador/celular, a pessoa entra com a senha e cola a chave de
+  novo (ou importa o código de conexão salvo pela ferramenta).
+- A ferramenta `nexus` (Termux) valida a chave, cria a conta e entrega a
+  senha já com a chave conectada:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/instalar-nexus.sh | bash
+nexus
+```
+
+- Opcional: `NEXUS_KEY_SECRET` separado do `NEXUS_SECRET` para criptografar
+  as chaves. Trocar qualquer um dos dois invalida conexões já feitas.
+
 ## 4c. Ponte do celular (armazenamento e comandos)
 
 O site no Render roda na nuvem e **não enxerga** o `/sdcard` do celular. Para

@@ -1190,6 +1190,32 @@
           </label>
         </div>
 
+        <div class="field" id="keyField">
+          <label>Sua chave OpenRouter</label>
+          <div class="device-box">
+            <div class="device-head">
+              <span class="device-dot" id="keyDot" aria-hidden="true"></span>
+              <b id="keyStatus">Verificando chave…</b>
+            </div>
+            <div class="desc" id="keyDesc">Cada conta usa a própria chave. A chave do dono não é usada para outras pessoas.</div>
+            <input class="input" id="orKeyInput" type="password" placeholder="Cole sua chave: sk-or-v1-…" autocomplete="off" spellcheck="false" />
+            <div class="device-actions">
+              <button class="btn primary" id="orKeySaveBtn" type="button">Conectar / trocar chave</button>
+              <button class="btn" id="orKeyRemoveBtn" type="button" hidden>Remover chave</button>
+            </div>
+            <div class="desc" id="keyInfo" style="margin-top:10px"></div>
+            <input class="input" id="orClaimInput" type="text" placeholder="Código de conexão (da ferramenta nexus)" autocomplete="off" spellcheck="false" style="margin-top:10px" />
+            <div class="device-actions">
+              <button class="btn" id="orClaimBtn" type="button">Importar código de conexão</button>
+            </div>
+            <div class="desc" style="margin-top:10px">
+              Sem chave ainda? Crie uma conta grátis na OpenRouter e pegue sua chave em
+              <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>.
+              No Termux, rode <code>nexus</code> para validar sua chave e criar sua conta automaticamente.
+            </div>
+          </div>
+        </div>
+
         <div class="field" id="deviceField" hidden>
           <label>Celular (Termux)</label>
           <div class="device-box">
@@ -1377,6 +1403,15 @@
     const locChips = document.getElementById('locChips');
     const capList = document.getElementById('capList');
     const fullAccessBtn = document.getElementById('fullAccessBtn');
+    const keyDot = document.getElementById('keyDot');
+    const keyStatus = document.getElementById('keyStatus');
+    const keyDesc = document.getElementById('keyDesc');
+    const keyInfo = document.getElementById('keyInfo');
+    const orKeyInput = document.getElementById('orKeyInput');
+    const orKeySaveBtn = document.getElementById('orKeySaveBtn');
+    const orKeyRemoveBtn = document.getElementById('orKeyRemoveBtn');
+    const orClaimInput = document.getElementById('orClaimInput');
+    const orClaimBtn = document.getElementById('orClaimBtn');
     const attachStrip = document.getElementById('attachStrip');
     const mainEl = document.querySelector('.main');
     const dropZone = document.getElementById('messages');
@@ -2169,13 +2204,14 @@
         const data = await r.json();
         cfg = data;
         renderDevice(data.device);
+        renderKeyAccount(data);
         renderEnv(data.env);
         renderCapabilities(data.capabilities);
         modelPill.textContent = (data.model || 'model').split('/').pop().slice(0, 16);
         modelTag.textContent = 'modelo: ' + (data.model || '—');
         const toolsLabel = data.tools === 'full' ? 'ferramentas completas' : data.tools === 'read' ? 'somente leitura' : 'sem ferramentas';
         if (data.hasKey) setStatus('ok', 'Sistema online', 'Conectado • ' + (data.model || '—') + ' • ' + toolsLabel);
-        else setStatus('bad', 'Sem chave', 'Configure OPENROUTER_KEY no .env');
+        else setStatus('bad', 'Sem chave', 'Conecte sua chave OpenRouter em Configurações');
       } catch (e) {
         setStatus('bad', 'Offline', 'Falha ao conectar no servidor local (python web/server.py)');
         modelPill.textContent = 'OFFLINE';
@@ -2467,6 +2503,7 @@
       promptCount.textContent = promptInput.value.length;
       selectTools(data.tools || 'read');
       renderDevice(cfg && cfg.device);
+      renderKeyAccount(cfg);
       renderEnv(cfg && cfg.env);
       renderCapabilities(data.capabilities || (cfg && cfg.capabilities));
       applyTheme(document.documentElement.getAttribute('data-theme') || 'neon', false);
@@ -2487,6 +2524,110 @@
           : 'Quando desligado, a IA só lê e escreve dentro da pasta de trabalho. Informe acima a pasta que ela pode usar.';
       }
     }
+
+    /* ---------------- chave OpenRouter da conta ---------------- */
+    function fmtUsd(v) {
+      const n = Number(v);
+      return Number.isFinite(n) ? 'US$ ' + n.toFixed(2) : null;
+    }
+
+    function renderKeyAccount(data) {
+      if (!keyStatus) return;
+      const d = data || {};
+      const has = !!d.hasKey;
+      keyDot.className = 'device-dot' + (has ? ' on' : ' warn');
+      keyStatus.textContent = has ? 'Chave conectada' : 'Nenhuma chave conectada';
+      keyDesc.textContent = has
+        ? 'Esta conta conversa com a sua própria chave. ' + (d.keyMasked || '')
+        : 'Cole a sua chave abaixo para conversar. Ela fica criptografada apenas nesta conta.';
+      orKeyRemoveBtn.hidden = !has;
+      const info = d.keyInfo || {};
+      const parts = [];
+      if (info.label) parts.push('Chave: ' + info.label);
+      const remaining = fmtUsd(info.limit_remaining);
+      if (remaining) parts.push('Restante: ' + remaining);
+      const usage = fmtUsd(info.usage);
+      if (usage) parts.push('Uso: ' + usage);
+      if (info.is_free_tier === true) parts.push('Conta free tier');
+      if (info.checked_at) {
+        try { parts.push('Verificada em ' + new Date(info.checked_at * 1000).toLocaleString('pt-BR')); } catch (e) {}
+      }
+      keyInfo.textContent = parts.join(' • ');
+    }
+
+    async function saveAccountKey() {
+      const key = orKeyInput.value.trim();
+      if (!key) { toast('Cole sua chave da OpenRouter', true); return; }
+      orKeySaveBtn.disabled = true;
+      orKeySaveBtn.textContent = 'Validando…';
+      try {
+        const r = await fetch('/api/account/key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || 'Não foi possível conectar a chave.');
+        orKeyInput.value = '';
+        renderKeyAccount(data);
+        toast('Chave conectada à sua conta');
+        loadConfig();
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        orKeySaveBtn.disabled = false;
+        orKeySaveBtn.textContent = 'Conectar / trocar chave';
+      }
+    }
+
+    async function removeAccountKey() {
+      if (!window.confirm('Remover sua chave OpenRouter desta conta? Você precisará colá-la de novo para conversar.')) return;
+      try {
+        const r = await fetch('/api/account/key', { method: 'DELETE' });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || 'Não foi possível remover.');
+        renderKeyAccount(data);
+        toast('Chave removida');
+        loadConfig();
+      } catch (e) {
+        toast(e.message, true);
+      }
+    }
+
+    async function importKeyClaim(claim) {
+      const r = await fetch('/api/account/key/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ claim: (claim || '').trim() }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || 'Código de conexão inválido.');
+      renderKeyAccount(data);
+      return data;
+    }
+
+    async function importClaimManual() {
+      const claim = orClaimInput.value.trim();
+      if (!claim) { toast('Cole o código de conexão da ferramenta', true); return; }
+      orClaimBtn.disabled = true;
+      try {
+        await importKeyClaim(claim);
+        orClaimInput.value = '';
+        toast('Chave importada para a sua conta');
+        loadConfig();
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        orClaimBtn.disabled = false;
+      }
+    }
+
+    if (orKeySaveBtn) orKeySaveBtn.addEventListener('click', saveAccountKey);
+    if (orKeyRemoveBtn) orKeyRemoveBtn.addEventListener('click', removeAccountKey);
+    if (orClaimBtn) orClaimBtn.addEventListener('click', importClaimManual);
+    if (orKeyInput) orKeyInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); saveAccountKey(); }
+    });
 
     /* ---------------- celular (ponte) ---------------- */
     function renderDevice(device) {
@@ -3208,6 +3349,29 @@
       return digits.replace(/(\d{4})(?=\d)/g, '$1-');
     }
 
+    const CLAIM_KEY = 'nexus_pending_claim';
+    try {
+      const m = (location.hash || '').match(/claim=([^&]+)/);
+      if (m && m[1]) {
+        try { localStorage.setItem(CLAIM_KEY, decodeURIComponent(m[1])); } catch (e) {}
+        history.replaceState(null, '', location.pathname + location.search);
+      }
+    } catch (e) {}
+
+    async function importPendingClaim() {
+      let claim = '';
+      try { claim = localStorage.getItem(CLAIM_KEY) || ''; } catch (e) {}
+      if (!claim) return;
+      try { localStorage.removeItem(CLAIM_KEY); } catch (e) {}
+      try {
+        await importKeyClaim(claim);
+        toast('Sua chave foi conectada à conta');
+      } catch (e) {
+        toast('Código da ferramenta: ' + e.message, true);
+      }
+      loadConfig();
+    }
+
     function finishAuth() {
       authGate.hidden = true;
       if (authState.enabled) {
@@ -3215,6 +3379,7 @@
         accountLabel.textContent = authState.account ? 'Conta •••• ' + authState.account : '';
       }
       bootApp();
+      importPendingClaim();
     }
 
     function bootApp() {

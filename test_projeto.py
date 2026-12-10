@@ -46,7 +46,7 @@ def skip(name, reason):
 
 
 def test_compile():
-    for f in ["agent_tools.py", "chat.py", "ponte_termux.py", "web/server.py"]:
+    for f in ["agent_tools.py", "chat.py", "ponte_termux.py", "nexus.py", "web/server.py"]:
         subprocess.run([sys.executable, "-m", "py_compile", f], cwd=ROOT, check=True)
 
 
