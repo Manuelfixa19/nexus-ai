@@ -940,6 +940,9 @@ def device_active() -> bool:
 def settings_for_request(settings: dict) -> dict:
     """Com o celular conectado, as ferramentas passam a valer no aparelho."""
     out = dict(settings)
+    if HOSTED:
+        # Cada conta tem a própria pasta no servidor.
+        out["workdir"] = str(account_workspace())
     if device_active():
         out["device_override"] = True
         out["tools"] = "full" if current_device_mode() == "full" else "read"
@@ -1541,6 +1544,8 @@ def config():
 @app.get("/api/settings")
 def get_settings():
     data = current_account_settings()
+    if HOSTED:
+        data["workdir"] = str(account_workspace())
     data["capabilities"] = detect_capabilities()
     return jsonify(data)
 
@@ -1559,6 +1564,8 @@ def post_settings():
         saved = save_current_settings(data)
     except RuntimeError:
         return jsonify({"error": "Entre na sua conta para salvar as configurações."}), 401
+    if HOSTED:
+        saved["workdir"] = str(account_workspace())
     return jsonify({"ok": True, "settings": saved})
 
 

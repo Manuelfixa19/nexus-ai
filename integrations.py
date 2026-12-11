@@ -337,6 +337,10 @@ def collect_files(base_dir: Path, sub: str = "") -> list[dict]:
 
 def collect_github_files(token: str, repo: str, ref: str = "", sub: str = "") -> list[dict]:
     """Baixa um repositório do GitHub (do próprio usuário) para publicar na Vercel."""
+    repo = str(repo or "").strip().strip("/")
+    if "/" not in repo:
+        me = _github_call(token, "GET", "/user")
+        repo = f"{me.get('login')}/{repo}"
     owner, name = _repo_parts({"repo": repo})
     if not ref:
         info = _github_call(token, "GET", f"/repos/{owner}/{name}")
@@ -435,7 +439,6 @@ def deploy_action(token: str, call: dict, base_dir: Path, github_token: str = ""
     payload = {
         "name": project,
         "files": files,
-        "projectSettings": {"framework": None},
     }
     if prod:
         payload["target"] = "production"
