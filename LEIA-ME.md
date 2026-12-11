@@ -176,7 +176,8 @@ A chave fica criptografada apenas na sua sessão.
 
 As preferências de IA (modelo, temperatura, limite de tokens e prompt) também
 são salvas **por conta**: o que você escolher em **Configurações → IA** não
-muda para as outras pessoas.
+muda para as outras pessoas. As conversas ficam no navegador, separadas por
+conta; o servidor não guarda histórico.
 
 ## Celular no site hospedado (ponte)
 

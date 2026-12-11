@@ -2116,6 +2116,23 @@ nexus</code>
     const CONVS_KEY = 'nexus_ai_convs_v1';
     const ACTIVE_KEY = 'nexus_ai_active_v1';
     const THEME_KEY = 'nexus_theme';
+
+    // Cada conta tem o seu espaço no navegador. Sem isso, duas contas no mesmo
+    // navegador veriam as conversas uma da outra.
+    function scopedKey(base) {
+      if (!authState || !authState.enabled) return base;
+      return base + ':' + (authState.account || 'conta');
+    }
+    function migrateKey(base) {
+      try {
+        const target = scopedKey(base);
+        const old = localStorage.getItem(base);
+        if (old && !localStorage.getItem(target)) {
+          localStorage.setItem(target, old);
+          localStorage.removeItem(base);
+        }
+      } catch (e) {}
+    }
     const DEFAULT_SETTINGS = {
       model: 'deepseek/deepseek-chat',
       temperature: 0.4,
@@ -2447,8 +2464,8 @@ nexus</code>
       return t ? (t.length > 44 ? t.slice(0, 44) + '…' : t) : 'Nova conversa';
     }
     function persistConvs() {
-      try { localStorage.setItem(CONVS_KEY, JSON.stringify(conversations.slice(0, 60))); } catch (e) {}
-      try { localStorage.setItem(ACTIVE_KEY, activeConvId || ''); } catch (e) {}
+      try { localStorage.setItem(scopedKey(CONVS_KEY), JSON.stringify(conversations.slice(0, 60))); } catch (e) {}
+      try { localStorage.setItem(scopedKey(ACTIVE_KEY), activeConvId || ''); } catch (e) {}
     }
     function saveChat() {
       const c = activeConv();
@@ -2559,8 +2576,13 @@ nexus</code>
       toast('Conversa apagada');
     }
     function initChat() {
+      if (authState.enabled) {
+        migrateKey(CONVS_KEY);
+        migrateKey(ACTIVE_KEY);
+        migrateKey(STORAGE_KEY);
+      }
       try {
-        const raw = localStorage.getItem(CONVS_KEY);
+        const raw = localStorage.getItem(scopedKey(CONVS_KEY));
         if (raw) {
           const arr = JSON.parse(raw);
           if (Array.isArray(arr)) conversations = arr.filter((c) => c && c.id && Array.isArray(c.messages));
@@ -2569,7 +2591,7 @@ nexus</code>
       if (!conversations.length) {
         let legacy = [];
         try {
-          const raw = localStorage.getItem(STORAGE_KEY);
+          const raw = localStorage.getItem(scopedKey(STORAGE_KEY));
           const arr = raw ? JSON.parse(raw) : [];
           if (Array.isArray(arr)) {
             legacy = arr.filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').slice(-40);
@@ -2581,7 +2603,7 @@ nexus</code>
         conversations = [conv];
       }
       let savedActive = '';
-      try { savedActive = localStorage.getItem(ACTIVE_KEY) || ''; } catch (e) {}
+      try { savedActive = localStorage.getItem(scopedKey(ACTIVE_KEY)) || ''; } catch (e) {}
       const found = conversations.find((c) => c.id === savedActive);
       activeConvId = found ? found.id : conversations[0].id;
       history = (activeConv() || conversations[0]).messages.slice();
