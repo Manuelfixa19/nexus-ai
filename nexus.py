@@ -2,7 +2,11 @@
 """Ferramenta NEXUS para Termux: valida SUA chave OpenRouter e cria sua conta no site.
 
 Uso:
-    nexus                      # assistente interativo
+    nexus                      # assistente interativo: cria a conta
+    nexus --celular            # liga a ponte do celular para esta conta
+    nexus --status             # mostra conta, ponte e armazenamento
+    nexus --entrar             # mostra a senha salva e abre o site
+    nexus --armazenamento      # pede a permissão de /sdcard ao Android
     nexus --site https://...   # outro endereço do site
     nexus --key-file chave.txt # lê a chave de um arquivo (sem digitar)
     nexus --no-open            # não tenta abrir o navegador no final
@@ -13,6 +17,8 @@ O que ela faz:
 3. Valida a chave na OpenRouter (GET /api/v1/key).
 4. Cria sua conta no site NEXUS e entrega a senha numérica.
 5. Salva a senha em arquivo e abre o site já com a chave conectada.
+6. Guarda o token da ponte do celular, para o site acessar o aparelho
+   somente enquanto o Termux estiver rodando.
 
 A chave é validada na OpenRouter e enviada apenas ao site NEXUS (que a guarda
 criptografada na sua sessão). Ninguém mais usa a sua chave — cada conta tem a sua.
@@ -23,6 +29,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -35,7 +42,11 @@ DEFAULT_SITE = "https://nexus-ai-gjbp.onrender.com"
 OPENROUTER_BASE = os.getenv("NEXUS_OPENROUTER_BASE", "https://openrouter.ai/api/v1").rstrip("/")
 SIGNUP_URL = "https://openrouter.ai/keys"
 KEYS_PAGE = "https://openrouter.ai/keys"
+RAW_BASE = "https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main"
 TOOL_DIR = Path(os.getenv("NEXUS_TOOL_DIR") or (Path.home() / ".nexus"))
+BRIDGE_FILE = TOOL_DIR / "ponte_termux.py"
+BRIDGE_ENV = Path.home() / ".nexus-ponte.env"
+PONTE_SCRIPT_URL = RAW_BASE + "/ponte_termux.py"
 
 
 def title(text: str) -> None:
@@ -201,13 +212,270 @@ def copy_password(text: str) -> bool:
         return False
 
 
+def read_saved_account() -> dict:
+    """Lê a conta salva em ~/.nexus/conta.txt (sem imprimir a senha)."""
+    path = TOOL_DIR / "conta.txt"
+    data = {"site": "", "account": "", "password": "", "path": path}
+    if not path.exists():
+        return data
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return data
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("Site:"):
+            data["site"] = line.split(":", 1)[1].strip()
+        elif line.startswith("Conta:"):
+            data["account"] = line.split(":", 1)[1].strip()
+        elif line.startswith("Senha:"):
+            data["password"] = line.split(":", 1)[1].strip()
+    return data
+
+
+def write_bridge_env(token: str, url: str) -> None:
+    BRIDGE_ENV.write_text(
+        "\n".join([
+            "# NEXUS — ponte do celular. Mantenha este arquivo privado.",
+            f"NEXUS_DEVICE_TOKEN={token}",
+            f"NEXUS_BRIDGE_URL={url}",
+            f"NEXUS_BRIDGE_ROOTS={Path.home()}",
+            "",
+        ]),
+        encoding="utf-8",
+    )
+    try:
+        BRIDGE_ENV.chmod(0o600)
+    except OSError:
+        pass
+
+
+def read_bridge_env() -> dict:
+    data: dict[str, str] = {}
+    if BRIDGE_ENV.exists():
+        try:
+            for raw in BRIDGE_ENV.read_text(encoding="utf-8").splitlines():
+                if "=" in raw and not raw.strip().startswith("#"):
+                    key, value = raw.split("=", 1)
+                    data[key.strip()] = value.strip()
+        except OSError:
+            pass
+    return data
+
+
+def fetch_device_token(site: str, code: str):
+    """Troca a senha da conta pelo token da ponte (POST /api/tool/device)."""
+    payload = json.dumps({"code": code}).encode("utf-8")
+    req = urllib.request.Request(
+        site.rstrip("/") + "/api/tool/device",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            return True, json.loads(resp.read().decode("utf-8", "replace") or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            body = json.loads(e.read().decode("utf-8", "replace") or "{}")
+            return False, body.get("error") or f"O site respondeu {e.code}."
+        except Exception:
+            return False, f"O site respondeu {e.code}."
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False, "Não consegui falar com o site NEXUS. Verifique sua internet."
+
+
+def ensure_bridge_file() -> bool:
+    if BRIDGE_FILE.exists():
+        return True
+    TOOL_DIR.mkdir(parents=True, exist_ok=True)
+    print("Baixando a ponte do celular…")
+    try:
+        urllib.request.urlretrieve(PONTE_SCRIPT_URL, BRIDGE_FILE)
+        return BRIDGE_FILE.exists()
+    except Exception as e:
+        print(f"Não consegui baixar a ponte: {e}")
+        return False
+
+
+def ensure_bridge_deps() -> bool:
+    try:
+        import websocket  # type: ignore  # noqa: F401
+        return True
+    except ImportError:
+        pass
+    print("Instalando a dependência websocket-client…")
+    for cmd in (
+        [sys.executable, "-m", "pip", "install", "--user", "websocket-client", "requests"],
+        [sys.executable, "-m", "pip", "install", "websocket-client", "requests"],
+    ):
+        try:
+            subprocess.run(cmd, check=False)
+        except OSError:
+            continue
+        try:
+            import websocket  # type: ignore  # noqa: F401
+            return True
+        except ImportError:
+            continue
+    print("Não consegui instalar. Rode: pip install websocket-client requests")
+    return False
+
+
+def cmd_status(site: str) -> int:
+    title("NEXUS — status")
+    print(f"Site: {site}")
+    try:
+        with urllib.request.urlopen(site.rstrip("/") + "/api/health", timeout=15) as r:
+            print("Site no ar:  sim" if r.status == 200 else "Site no ar:  não")
+    except Exception:
+        print("Site no ar:  não consegui alcançar")
+
+    account = read_saved_account()
+    if account["password"]:
+        print(f"Conta salva: {account['account'] or '????'} ({account['path']})")
+    else:
+        print("Conta salva: não (rode `nexus` para criar)")
+
+    env = read_bridge_env()
+    token = env.get("NEXUS_DEVICE_TOKEN", "")
+    if token:
+        print(f"Ponte do celular: token salvo ({token[:6]}…)")
+    else:
+        print("Ponte do celular: ainda não configurada (rode `nexus --celular`)")
+
+    storage = Path("/sdcard")
+    try:
+        ok = storage.is_dir() and os.access(storage, os.R_OK)
+    except OSError:
+        ok = False
+    print("Armazenamento (/sdcard):", "liberado" if ok else "sem permissão (rode `nexus --armazenamento`)")
+
+    try:
+        import websocket  # type: ignore  # noqa: F401
+        print("Dependência da ponte: ok")
+    except ImportError:
+        print("Dependência da ponte: falta (rode `nexus --celular`)")
+
+    print("\nNo site: Configurações → Aparelho mostra o celular conectado.")
+    return 0
+
+
+def cmd_storage() -> int:
+    title("Permissão de armazenamento")
+    exe = shutil.which("termux-setup-storage")
+    if exe:
+        print("Abrindo a permissão do Android. Toque em PERMITIR na janela que aparecer.")
+        try:
+            subprocess.run([exe], check=False, timeout=120)
+        except Exception as e:
+            print(f"Não consegui abrir a janela: {e}")
+    else:
+        print("Este ambiente não é o Termux. Rode este comando no Termux: termux-setup-storage")
+
+    storage = Path("/sdcard")
+    try:
+        ok = storage.is_dir() and os.access(storage, os.R_OK)
+    except OSError:
+        ok = False
+    if ok:
+        print("\n✓ /sdcard liberado. O site já pode ler seus arquivos com a ponte ligada.")
+    else:
+        print("\n? Ainda sem acesso. Rode `termux-setup-storage` no Termux e aceite a permissão.")
+    return 0
+
+
+def cmd_entrar(site: str, no_open: bool) -> int:
+    account = read_saved_account()
+    if not account["password"]:
+        print("Não encontrei sua conta salva. Rode `nexus` para criar uma.")
+        return 2
+    title("SUA SENHA DE ACESSO")
+    print(f"  Conta: {account['account'] or '????'}")
+    print(f"\n  {account['password']}\n")
+    if copy_password(account["password"]):
+        print("Senha copiada para a área de transferência.")
+    url = site + "/"
+    claim_file = TOOL_DIR / "codigo-conexao.txt"
+    if claim_file.exists():
+        try:
+            claim = claim_file.read_text(encoding="utf-8").strip()
+            if claim:
+                url += "#claim=" + urllib.parse.quote(claim, safe="")
+        except OSError:
+            pass
+    print(f"  {url}")
+    if not no_open:
+        open_url(url)
+    return 0
+
+
+def cmd_celular(site: str, force: bool = False) -> int:
+    title("Ponte do celular")
+    env = read_bridge_env()
+    token = "" if force else env.get("NEXUS_DEVICE_TOKEN", "")
+    url = env.get("NEXUS_BRIDGE_URL", "") or site.rstrip("/").replace("https://", "wss://").replace("http://", "ws://") + "/device"
+
+    if not token:
+        account = read_saved_account()
+        code = account["password"]
+        if not code:
+            print("Primeiro crie sua conta com `nexus`.")
+            return 2
+        print("Buscando o token desta conta no site…")
+        ok, result = fetch_device_token(site, code)
+        if not ok:
+            print(f"Não consegui: {result}")
+            return 1
+        token = str(result.get("device_token") or "")
+        url = str(result.get("bridge_url") or url)
+        if not token:
+            print("O site não devolveu o token. Tente de novo em instantes.")
+            return 1
+        write_bridge_env(token, url)
+        print("Token salvo em", BRIDGE_ENV)
+
+    if not ensure_bridge_file():
+        return 1
+    if not ensure_bridge_deps():
+        return 1
+    if not (Path("/sdcard").is_dir() and os.access("/sdcard", os.R_OK)):
+        print("\nAviso: /sdcard ainda sem permissão. Rode `nexus --armazenamento`.")
+    print("\nLigando a ponte. Deixe esta janela aberta; o site mostra o celular conectado.")
+    print("Para desligar, aperte Ctrl+C.\n")
+    try:
+        os.execv(sys.executable, [
+            sys.executable, str(BRIDGE_FILE),
+            "--url", url,
+            "--token", token,
+        ])
+    except OSError as e:
+        print(f"Não consegui iniciar a ponte: {e}")
+        return 1
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Ferramenta NEXUS: crie sua conta com a sua própria chave OpenRouter.")
     parser.add_argument("--site", default=os.getenv("NEXUS_SITE_URL") or DEFAULT_SITE)
     parser.add_argument("--key-file", default="", help="ler a chave de um arquivo, sem digitar")
     parser.add_argument("--no-open", action="store_true", help="não abrir o navegador no final")
+    parser.add_argument("--status", action="store_true", help="mostra conta, ponte e armazenamento")
+    parser.add_argument("--celular", action="store_true", help="liga a ponte do celular para esta conta")
+    parser.add_argument("--novo", action="store_true", help="com --celular: renova o token da ponte")
+    parser.add_argument("--entrar", action="store_true", help="mostra a senha salva e abre o site")
+    parser.add_argument("--armazenamento", action="store_true", help="pede a permissão de /sdcard ao Android")
     args = parser.parse_args()
     site = args.site.rstrip("/")
+
+    if args.status:
+        return cmd_status(site)
+    if args.armazenamento:
+        return cmd_storage()
+    if args.entrar:
+        return cmd_entrar(site, args.no_open)
+    if args.celular:
+        return cmd_celular(site, force=args.novo)
 
     if sys.stdout.isatty():
         print("\033[H\033[2J", end="")
@@ -281,6 +549,11 @@ def main() -> int:
 
     saved = save_account(site, result, claim)
 
+    device_token = str(result.get("device_token") or "")
+    device_url = str(result.get("bridge_url") or "")
+    if device_token:
+        write_bridge_env(device_token, device_url)
+
     title("SUA SENHA DE ACESSO")
     print(f"  Conta: •••• {account}")
     print(f"\n  {formatted}\n")
@@ -306,6 +579,9 @@ def main() -> int:
             print("Não consegui abrir automaticamente. Abra o link acima no navegador.")
 
     print("\nPronto! A partir de agora, só a SUA chave paga o seu uso no NEXUS.")
+    if device_token:
+        print("\nPara a IA acessar arquivos do celular, rode:  nexus --celular")
+        print("Funciona só enquanto o Termux estiver aberto. Ver status:  nexus --status")
     return 0
 
 

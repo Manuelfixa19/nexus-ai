@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -140,9 +141,27 @@ def test_html():
         'id="workdirInput"', 'id="allowStorage"', 'id="envDesc"', "[hidden]",
         'id="voiceModeBtn"', 'id="locChips"', 'id="capList"', 'id="fullAccessBtn"',
         "speechSynthesis", "SpeechSynthesisUtterance", "voiceMode",
+        # abas, aparelho e confirmação
+        'id="settingsTabs"', 'data-tab-panel="conta"', 'data-tab-panel="aparelho"',
+        'data-tab-panel="ia"', 'id="accountCode"', 'id="accountState"',
+        'id="deviceChip"', 'id="deviceChipText"', 'id="deviceStorageBtn"',
+        'id="deviceOfflineBox"', 'id="deviceOnlineBox"', 'id="deviceCommand"',
+        'id="copyDeviceBtn"', 'id="copyToolBtn"', 'id="toolCommand"',
+        'id="confirmModal"', 'id="confirmCode"', 'id="confirmAllowBtn"',
+        'id="confirmDenyBtn"', 'class="auth-tool"',
+        "/api/device/setup", "/api/device/status", "/api/device/mode",
+        "/api/device/storage", "/api/device/confirm", "nexus --celular",
+        "nexus --armazenamento", "openConfirm(",
     ]:
         assert needle in html, f"faltando {needle}"
     assert html.count("<script>") == html.count("</script>") == 2
+
+    # nenhum id duplicado (quebra os getElementById)
+    import collections
+    import re as _re
+    ids = _re.findall(r'\bid="([^"]+)"', html)
+    dup = [k for k, v in collections.Counter(ids).items() if v > 1]
+    assert not dup, f"ids duplicados: {dup}"
 
     # valida a sintaxe do JavaScript com node, se disponível
     node = shutil.which("node")
@@ -344,12 +363,58 @@ def test_server():
             (ROOT / "settings.json").write_text(backup)
 
 
+def test_device_bridge():
+    """Ponte por conta + confirmação de comandos, sem subir servidor."""
+    import web.server as srv
+
+    token = srv.device_token_for("12345678")
+    assert srv.account_from_device_token(token) == "12345678"
+    assert srv.account_from_device_token(token + "x") == ""
+    assert srv.account_from_device_token("nd_abc_" + "0" * 40) == ""
+
+    class FakeWS:
+        def __init__(self):
+            self.sent = []
+
+        def send(self, raw):
+            payload = json.loads(raw)
+            self.sent.append(payload)
+            if payload.get("type") == "hello":
+                srv.device_bridge.set_info(self, payload)
+                return
+            reply = {"id": payload.get("id"), "ok": True, "output": "pong:" + str(payload.get("tool"))}
+            threading.Thread(target=lambda: srv.device_bridge.handle(reply), daemon=True).start()
+
+        def close(self):
+            pass
+
+    ws = FakeWS()
+    srv.device_bridge.attach(ws, "12345678")
+    try:
+        assert srv.device_bridge.connected("12345678")
+        assert srv.device_bridge.call("12345678", "info", {}, timeout=5) == "pong:info"
+        assert srv.device_bridge.status("12345678")["connected"] is True
+
+        cid, event = srv.register_device_confirm("12345678", {"tool": "shell"})
+        assert srv.resolve_device_confirm(cid, "outra-conta", True) is False
+        assert srv.resolve_device_confirm(cid, "12345678", True) is True
+        assert srv.wait_device_confirm(cid, event) is True
+
+        cid2, event2 = srv.register_device_confirm("12345678", {"tool": "shell"})
+        assert srv.resolve_device_confirm(cid2, "12345678", False) is True
+        assert srv.wait_device_confirm(cid2, event2) is False
+    finally:
+        srv.device_bridge.drop("12345678")
+    assert not srv.device_bridge.connected("12345678")
+
+
 def main():
     print(f"Projeto: {ROOT}\n")
     check("compilação Python", test_compile)
     check("parser de ferramentas", test_extract)
     check("ferramentas (write/read/edit/grep/find/cp/mv/rm)", test_tools)
     check("interface (HTML/JS)", test_html)
+    check("ponte do celular (token + confirmação)", test_device_bridge)
     check("servidor + API + agente", test_server)
     print(f"\nResumo: {passed} passaram, {failed} falharam, {skipped} ignorados")
     sys.exit(1 if failed else 0)

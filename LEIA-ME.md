@@ -75,8 +75,17 @@ No **site**, o modo é escolhido em Configurações:
 
 ## Configurações do site
 
-Botão de engrenagem (ou `Ctrl+,`):
-- **Temas**: Neon, Violeta, Gelo, AMOLED e Claro;
+Botão de engrenagem (ou `Ctrl+,`). São três abas:
+
+- **Conta**: conta conectada, sua chave OpenRouter, código de conexão e a
+  ferramenta `nexus`;
+- **Aparelho**: status da ponte do Termux, modos (desligado/leitura/completo),
+  permissão de armazenamento e atalhos de pastas;
+- **IA**: seletor de modelo e, em **Avançado**, temperatura, máximo de tokens,
+  prompt do sistema, tema e ferramentas.
+
+Detalhes:
+- **Temas**: Hacker, Neon, Violeta, Gelo, AMOLED e Claro;
 - **Modelo**: seletor com busca e filtros (Todos, Grátis, Aceita imagem, Pagos);
 - **Temperatura**, **máximo de tokens** e **prompt do sistema**;
 - **Ferramentas**: desligadas / somente leitura / completas;
@@ -136,7 +145,12 @@ liberar o chat:
 - **Criar conta** → **Gerar senha** cria uma senha numérica única de 20 dígitos;
 - a senha pode ser **copiada** ou **baixada** em `.txt`;
 - nas próximas visitas, use a mesma senha (a sessão dura 30 dias);
-- **Sair da conta** fica no rodapé das Configurações.
+- **Sair da conta** fica na aba **Conta** das Configurações.
+- A ferramenta `nexus` também cria a conta e já abre o site logado.
+
+As Configurações agora têm três abas: **Conta** (conta, chave e ferramenta),
+**Aparelho** (ponte do Termux e armazenamento) e **IA** (modelo; o resto fica
+em *Avançado*).
 
 Não há e-mail nem recuperação: sem a senha (ou o arquivo baixado), não dá para
 entrar de novo. Trocar o `NEXUS_SECRET` invalida todas as senhas já emitidas.
@@ -157,23 +171,35 @@ curl -fsSL https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/instalar
 nexus
 ```
 
-Também dá para colar a chave direto no site, em **Configurações → Sua chave
-OpenRouter**. A chave fica criptografada apenas na sua sessão.
+Também dá para colar a chave direto no site, em **Configurações → Conta**.
+A chave fica criptografada apenas na sua sessão.
 
 ## Celular no site hospedado (ponte)
 
-O site na nuvem não acessa o `/sdcard` sozinho. Rode a ponte no Termux:
+O site na nuvem não acessa o `/sdcard` sozinho. Quem faz a ponte é o Termux,
+abrindo uma conexão de saída para o site. Cada conta tem o seu próprio token —
+não existe mais chave global do dono.
 
-```bash
-pkg install python
-pip install websocket-client requests
-python ~/ponte_termux.py
-```
+Fluxo:
 
-Depois, em **Configurações → Celular**, informe a chave do dono uma vez e
-escolha o modo. Enquanto a ponte estiver rodando, a IA pode ler, escrever e
-executar comandos no aparelho; se ela cair, as ferramentas param (não caem
-para o servidor). O celular precisa estar ligado e online.
+1. Crie a conta com `nexus` — a ferramenta já guarda o token em
+   `~/.nexus-ponte.env`.
+2. No celular, rode:
+
+   ```bash
+   nexus --armazenamento   # aceite a permissão do Android (uma vez)
+   nexus --celular         # ligue a ponte e deixe a janela aberta
+   ```
+
+3. No site, **Configurações → Aparelho** mostra o status. Modos:
+   - **Leitura** (padrão): lista e lê arquivos, bateria, Wi-Fi, clipboard;
+   - **Completo**: também escreve e executa — e **cada comando pede sua
+     confirmação** no site antes de rodar.
+4. Fechou o Termux? A ponte cai, o topo volta a mostrar `site` e a IA usa só o
+   servidor — nada trava no meio da conversa.
+
+Se precisar renovar o token: `nexus --celular --novo`.
+Para ver o estado: `nexus --status`. Para lembrar a senha: `nexus --entrar`.
 
 ## Arquivos
 
@@ -214,7 +240,7 @@ Valida compilação, ferramentas, sintaxe do JavaScript e o servidor/API
 
 ## Trocando de modelo (e custos)
 
-Em **Configurações → Modelo** a lista vem direto da OpenRouter e mostra:
+Em **Configurações → IA** a lista vem direto da OpenRouter e mostra:
 - modelos **grátis** (marcados com `grátis`);
 - preço por milhão de tokens de entrada dos modelos pagos.
 

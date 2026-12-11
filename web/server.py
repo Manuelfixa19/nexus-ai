@@ -588,7 +588,7 @@ def _tool_rate_add(ip: str) -> None:
 
 
 class DeviceBridge:
-    """Mantém a conexão WebSocket com a ponte do celular.
+    """Mantém as conexões WebSocket das pontes do celular (uma por conta).
 
     A ponte conecta de dentro do Termux (saída), então não é preciso abrir
     porta no roteador. Cada pedido de ferramenta vira um job com id e resposta.
@@ -597,17 +597,17 @@ class DeviceBridge:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._send_lock = threading.Lock()
-        self._ws = None
+        self._conns: dict[str, object] = {}
         self._pending: dict[str, dict] = {}
-        self._info: dict = {}
-        self._connected_at = 0.0
+        self._info: dict[str, dict] = {}
+        self._since: dict[str, float] = {}
 
-    def attach(self, ws) -> None:
+    def attach(self, ws, account_id: str) -> None:
         with self._lock:
-            old = self._ws
-            self._ws = ws
-            self._info = {}
-            self._connected_at = time.time()
+            old = self._conns.get(account_id)
+            self._conns[account_id] = ws
+            self._info[account_id] = {}
+            self._since[account_id] = time.time()
         if old is not None and old is not ws:
             try:
                 old.close()
@@ -616,22 +616,38 @@ class DeviceBridge:
 
     def detach(self, ws) -> None:
         with self._lock:
-            if self._ws is ws:
-                self._ws = None
-                self._info = {}
+            for acc, conn in list(self._conns.items()):
+                if conn is ws:
+                    self._conns.pop(acc, None)
+                    self._info.pop(acc, None)
+                    self._since.pop(acc, None)
             pending = list(self._pending.values())
             self._pending.clear()
         for box in pending:
             box["error"] = "O celular desconectou."
             box["event"].set()
 
-    def set_info(self, msg: dict) -> None:
+    def drop(self, account_id: str) -> None:
         with self._lock:
-            self._info = {
-                k: msg.get(k)
-                for k in ("hostname", "platform", "home", "roots")
-                if msg.get(k) is not None
-            }
+            ws = self._conns.pop(account_id, None)
+            self._info.pop(account_id, None)
+            self._since.pop(account_id, None)
+        if ws is not None:
+            try:
+                ws.close()
+            except Exception:
+                pass
+
+    def set_info(self, ws, msg: dict) -> None:
+        with self._lock:
+            for acc, conn in self._conns.items():
+                if conn is ws:
+                    self._info[acc] = {
+                        k: msg.get(k)
+                        for k in ("hostname", "platform", "home", "roots", "storage", "termux_api")
+                        if msg.get(k) is not None
+                    }
+                    break
 
     def handle(self, msg: dict) -> None:
         job_id = msg.get("id")
@@ -641,9 +657,9 @@ class DeviceBridge:
             box["result"] = msg
             box["event"].set()
 
-    def call(self, tool: str, args: dict, timeout: int = DEVICE_TIMEOUT) -> str:
+    def call(self, account_id: str, tool: str, args: dict, timeout: int = DEVICE_TIMEOUT) -> str:
         with self._lock:
-            ws = self._ws
+            ws = self._conns.get(account_id)
             if ws is None:
                 return "erro: o celular não está conectado. Abra a ponte no Termux."
             job_id = secrets.token_hex(8)
@@ -668,48 +684,78 @@ class DeviceBridge:
             return str(result.get("output", ""))
         return "erro: " + str(result.get("error") or "falha no celular")
 
-    @property
-    def connected(self) -> bool:
+    def connected(self, account_id: str) -> bool:
         with self._lock:
-            return self._ws is not None
+            return account_id in self._conns
 
-    def status(self) -> dict:
+    def status(self, account_id: str) -> dict:
         with self._lock:
             return {
-                "connected": self._ws is not None,
-                "since": self._connected_at,
-                "info": dict(self._info),
+                "connected": account_id in self._conns,
+                "since": self._since.get(account_id, 0.0),
+                "info": dict(self._info.get(account_id) or {}),
             }
 
 
 device_bridge = DeviceBridge()
 
 
-def is_device_owner() -> bool:
-    if not DEVICE_KEY:
-        return False
+def device_account_id() -> str:
+    """Conta dona desta sessão (ou 'local' quando o login está desligado)."""
     try:
-        return bool(session.get("device_owner"))
+        account_id = session.get("nexus_account_id")
     except RuntimeError:
-        return False
+        account_id = None
+    if account_id:
+        return str(account_id)
+    return "" if AUTH_ENABLED else "local"
+
+
+def device_token_for(account_id: str) -> str:
+    """Token estável da ponte para uma conta (derivado do segredo do servidor)."""
+    account_id = str(account_id or "").strip()
+    if not account_id:
+        return ""
+    mac = hmac.new(
+        AUTH_SECRET.encode("utf-8"),
+        ("nexus-device:" + account_id).encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:40]
+    return f"nd_{account_id}_{mac}"
+
+
+def account_from_device_token(token: str) -> str:
+    token = str(token or "").strip()
+    parts = token.split("_")
+    if len(parts) != 3 or parts[0] != "nd" or not parts[1].isdigit():
+        return ""
+    expected = device_token_for(parts[1])
+    if expected and hmac.compare_digest(token, expected):
+        return parts[1]
+    return ""
 
 
 def current_device_mode() -> str:
+    """Modo do aparelho. Começa em leitura, que é o padrão seguro."""
     try:
-        mode = session.get("device_mode") or "full"
+        mode = session.get("device_mode")
     except RuntimeError:
-        mode = "full"
-    return mode if mode in {"off", "read", "full"} else "full"
+        mode = None
+    mode = str(mode or "read")
+    return mode if mode in {"off", "read", "full"} else "read"
 
 
 def device_active() -> bool:
-    return bool(is_device_owner() and device_bridge.connected and current_device_mode() != "off")
+    account_id = device_account_id()
+    return bool(
+        account_id
+        and device_bridge.connected(account_id)
+        and current_device_mode() != "off"
+    )
 
 
 def settings_for_request(settings: dict) -> dict:
-    """Quando o dono está com o celular conectado, as ferramentas passam a
-    valer no celular — inclusive shell/escrita no modo completo. O sandbox do
-    servidor continua limitado pelo modo hospedado."""
+    """Com o celular conectado, as ferramentas passam a valer no aparelho."""
     out = dict(settings)
     if device_active():
         out["device_override"] = True
@@ -718,28 +764,114 @@ def settings_for_request(settings: dict) -> dict:
 
 
 def device_public_status() -> dict:
-    owner = is_device_owner()
-    st = device_bridge.status()
+    account_id = device_account_id()
+    st = device_bridge.status(account_id) if account_id else {"connected": False, "info": {}}
+    try:
+        account = str(session.get("nexus_account") or "")
+    except RuntimeError:
+        account = ""
+    info = st.get("info") or {}
     return {
-        "enabled": bool(DEVICE_KEY),
-        "owner": owner,
-        "connected": st["connected"],
-        "mode": current_device_mode() if owner else "off",
-        "info": st["info"] if owner else {},
+        "enabled": bool(account_id),
+        "account": account,
+        "connected": bool(st.get("connected")),
+        "mode": current_device_mode() if account_id else "off",
+        "info": info if st.get("connected") else {},
+        "storage": info.get("storage") if st.get("connected") else None,
     }
 
 
+# ---------------- confirmação de comandos no celular ----------------
+_confirm_lock = threading.Lock()
+_confirms: dict[str, dict] = {}
+_confirm_answers: dict[str, tuple[bool, float]] = {}
+CONFIRM_TIMEOUT = 180
+
+
+def register_device_confirm(account_id: str, call: dict) -> tuple[str, threading.Event]:
+    cid = secrets.token_hex(8)
+    event = threading.Event()
+    with _confirm_lock:
+        now = time.time()
+        for key, (_answer, when) in list(_confirm_answers.items()):
+            if now - when > 600:
+                _confirm_answers.pop(key, None)
+        _confirms[cid] = {
+            "event": event,
+            "account_id": account_id,
+            "call": call,
+        }
+    return cid, event
+
+
+def resolve_device_confirm(cid: str, account_id: str, approve: bool) -> bool:
+    with _confirm_lock:
+        item = _confirms.get(cid)
+        if not item or item.get("account_id") != account_id:
+            return False
+        _confirms.pop(cid, None)
+        _confirm_answers[cid] = (bool(approve), time.time())
+        item["event"].set()
+    return True
+
+
+def wait_device_confirm(cid: str, event: threading.Event) -> bool:
+    event.wait(CONFIRM_TIMEOUT)
+    with _confirm_lock:
+        _confirms.pop(cid, None)
+        answer = _confirm_answers.pop(cid, None)
+    return bool(answer and answer[0])
+
+
+def cancel_device_confirm(cid: str) -> None:
+    with _confirm_lock:
+        _confirms.pop(cid, None)
+        _confirm_answers.pop(cid, None)
+
+
+def drop_device_confirms(account_id: str) -> None:
+    with _confirm_lock:
+        for cid, item in list(_confirms.items()):
+            if item.get("account_id") == account_id:
+                _confirms.pop(cid, None)
+                _confirm_answers[cid] = (False, time.time())
+                item["event"].set()
+
+
+def device_needs_confirm(tool: dict, settings: dict) -> bool:
+    if not settings.get("device_override"):
+        return False
+    if current_device_mode() != "full":
+        return False
+    name = normalize((tool or {}).get("tool"))
+    return name not in READ_TOOLS
+
+
+def bridge_url() -> str:
+    try:
+        host = request.host
+        proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "").lower()
+    except RuntimeError:
+        host, proto = "nexus-ai-gjbp.onrender.com", "https"
+    secure = proto == "https" or host.endswith("onrender.com")
+    return ("wss://" if secure else "ws://") + host + "/device"
+
+
 def execute_agent_tool(call: dict, settings: dict) -> str:
-    """Roteia ferramentas para o celular (dono) ou para o sandbox do servidor."""
+    """Roteia ferramentas para o celular da conta ou para o sandbox do servidor."""
     tool = normalize((call or {}).get("tool"))
+    account_id = device_account_id()
     if settings.get("device_override"):
-        if not device_bridge.connected:
-            return "erro: o celular desconectou. Nada foi executado no servidor."
+        if not device_bridge.connected(account_id):
+            return (
+                "erro: o celular desconectou (o Termux foi fechado). "
+                "Nada foi executado no servidor. Ligue a ponte com `nexus --celular` e repita o pedido."
+            )
         mode = current_device_mode()
         if mode == "full" or (mode == "read" and tool in READ_TOOLS):
             args = {k: v for k, v in call.items() if k != "tool"}
             timeout = DEVICE_TIMEOUT if tool == "shell" else 90
-            return device_bridge.call(tool, args, timeout=timeout)
+            return device_bridge.call(account_id, tool, args, timeout=timeout)
         return "erro: o acesso ao celular está em modo somente leitura."
     return run_tool(
         call,
@@ -757,6 +889,7 @@ AUTH_PUBLIC_PATHS = {
     "/api/auth/register",
     "/api/auth/logout",
     "/api/tool/register",
+    "/api/tool/device",
 }
 
 
@@ -955,6 +1088,29 @@ def tool_register():
         "account_id": account_id,
         "claim": claim,
         "key_info": info,
+        "device_token": device_token_for(account_id),
+        "bridge_url": bridge_url(),
+    })
+
+
+@app.post("/api/tool/device")
+def tool_device():
+    """A ferramenta nexus troca a senha pelo token da ponte daquela conta."""
+    ip = "tooldev:" + _client_ip()
+    if _login_blocked(ip):
+        return jsonify({"error": "Muitas tentativas. Aguarde alguns minutos."}), 429
+    data = request.get_json(silent=True) or {}
+    code = normalize_code(data.get("code"))
+    if not verify_access_code(code):
+        _login_failed(ip)
+        return jsonify({"error": "Senha inválida. Use a senha que a ferramenta mostrou."}), 401
+    _login_succeeded(ip)
+    account_id = code[:CODE_BODY_DIGITS]
+    return jsonify({
+        "ok": True,
+        "account": code[-4:],
+        "device_token": device_token_for(account_id),
+        "bridge_url": bridge_url(),
     })
 
 
@@ -963,27 +1119,28 @@ def device_status():
     return jsonify(device_public_status())
 
 
-@app.post("/api/device/claim")
-def device_claim():
-    if not DEVICE_KEY:
-        return jsonify({"error": "A ponte do celular não está configurada neste servidor."}), 400
-    ip = "device:" + _client_ip()
-    if _login_blocked(ip):
-        return jsonify({"error": "Muitas tentativas. Aguarde alguns minutos."}), 429
-    data = request.get_json(silent=True) or {}
-    key = str(data.get("key") or "").strip()
-    if not key or not hmac.compare_digest(key, DEVICE_KEY):
-        _login_failed(ip)
-        return jsonify({"error": "Chave do celular inválida."}), 401
-    _login_succeeded(ip)
-    session["device_owner"] = True
-    session["device_mode"] = "full"
-    return jsonify({"ok": True, **device_public_status()})
+@app.get("/api/device/setup")
+def device_setup():
+    account_id = device_account_id()
+    if not account_id:
+        return jsonify({"error": "Entre na sua conta para conectar o celular."}), 401
+    token = device_token_for(account_id)
+    url = bridge_url()
+    return jsonify({
+        "ok": True,
+        "token": token,
+        "url": url,
+        "command": "nexus --celular",
+        "manual": f"python ~/ponte_termux.py --url {url} --token {token}",
+        "storage_hint": "No Termux, rode: termux-setup-storage",
+        "status": device_public_status(),
+    })
 
 
 @app.post("/api/device/mode")
 def device_mode_set():
-    if not is_device_owner():
+    account_id = device_account_id()
+    if not account_id:
         return jsonify({"error": "Sem permissão."}), 403
     data = request.get_json(silent=True) or {}
     mode = str(data.get("mode") or "")
@@ -995,19 +1152,52 @@ def device_mode_set():
 
 @app.post("/api/device/forget")
 def device_forget():
-    session.pop("device_owner", None)
+    account_id = device_account_id()
+    if account_id:
+        drop_device_confirms(account_id)
+        device_bridge.drop(account_id)
     session.pop("device_mode", None)
     return jsonify({"ok": True, **device_public_status()})
 
 
 @app.post("/api/device/check")
 def device_check():
-    if not is_device_owner():
+    account_id = device_account_id()
+    if not account_id:
         return jsonify({"error": "Sem permissão."}), 403
-    if not device_bridge.connected:
+    if not device_bridge.connected(account_id):
         return jsonify({"error": "O celular não está conectado."}), 409
-    output = device_bridge.call("info", {}, timeout=25)
+    output = device_bridge.call(account_id, "info", {}, timeout=25)
     return jsonify({"ok": True, "output": truncate(output, 2000)})
+
+
+@app.post("/api/device/storage")
+def device_storage():
+    account_id = device_account_id()
+    if not account_id:
+        return jsonify({"error": "Sem permissão."}), 403
+    if not device_bridge.connected(account_id):
+        return jsonify({"error": "Conecte o celular pelo Termux primeiro."}), 409
+    command = (
+        "termux-setup-storage >/dev/null 2>&1; sleep 2; "
+        "if [ -d /sdcard ] && [ -r /sdcard ]; then echo OK: /sdcard liberado; "
+        "else echo PENDENTE: aceite a permissao de armazenamento no Android; fi"
+    )
+    output = device_bridge.call(account_id, "shell", {"command": command}, timeout=60)
+    return jsonify({"ok": True, "output": truncate(output, 1200)})
+
+
+@app.post("/api/device/confirm")
+def device_confirm():
+    account_id = device_account_id()
+    if not account_id:
+        return jsonify({"error": "Sem permissão."}), 403
+    data = request.get_json(silent=True) or {}
+    cid = str(data.get("id") or "")
+    approve = bool(data.get("approve"))
+    if not resolve_device_confirm(cid, account_id, approve):
+        return jsonify({"error": "Pedido expirado ou já respondido."}), 404
+    return jsonify({"ok": True, "approved": approve})
 
 
 if sock is not None:
@@ -1018,13 +1208,16 @@ if sock is not None:
             or request.args.get("token")
             or ""
         ).strip()
-        if not DEVICE_TOKEN or not hmac.compare_digest(token, DEVICE_TOKEN):
+        account_id = account_from_device_token(token)
+        if not account_id and not AUTH_ENABLED and DEVICE_TOKEN and hmac.compare_digest(token, DEVICE_TOKEN):
+            account_id = "local"
+        if not account_id:
             try:
                 ws.send(json.dumps({"type": "error", "error": "token inválido"}))
             except Exception:
                 pass
             return None
-        device_bridge.attach(ws)
+        device_bridge.attach(ws, account_id)
         try:
             while True:
                 raw = ws.receive()
@@ -1041,7 +1234,7 @@ if sock is not None:
                     except Exception:
                         break
                 elif kind == "hello":
-                    device_bridge.set_info(msg)
+                    device_bridge.set_info(ws, msg)
                 elif kind == "pong":
                     continue
                 elif msg.get("id"):
@@ -1051,7 +1244,6 @@ if sock is not None:
         finally:
             device_bridge.detach(ws)
 
-
 @app.get("/api/config")
 def config():
     with _lock:
@@ -1060,6 +1252,7 @@ def config():
     return jsonify({
         "model": data["model"],
         "hasKey": bool(key),
+        "account": session.get("nexus_account") or "",
         "keyMasked": mask_key(key) if key else "",
         "keyInfo": current_key_info() if key else {},
         "keyRequired": True,
@@ -1217,13 +1410,8 @@ def test_model():
 def build_system_prompt(settings: dict) -> str:
     prompt = settings["system_prompt"]
     if settings["tools"] != "off":
-        device_active = (
-            is_device_owner()
-            and device_bridge.connected
-            and current_device_mode() != "off"
-        )
-        if device_active:
-            info = device_bridge.status().get("info") or {}
+        if device_active():
+            info = device_bridge.status(device_account_id()).get("info") or {}
             base = info.get("home") or "/sdcard"
             prompt += (
                 "\n\nVocê está conectado ao CELULAR do usuário por uma ponte. "
@@ -1512,8 +1700,24 @@ def stream_chat(messages, settings, model, key):
         tool = extract_tool(full)
         if tool and not started:
             name = normalize(tool.get("tool"))
-            yield {"type": "status", "text": f"Executando ferramenta {name}..."}
-            result = execute_agent_tool(tool, settings)
+            if device_needs_confirm(tool, settings):
+                account_id = device_account_id()
+                cid, confirm_event = register_device_confirm(account_id, tool)
+                yield {
+                    "type": "confirm",
+                    "id": cid,
+                    "tool": name,
+                    "call": tool,
+                    "text": f"A IA quer executar {name} no seu celular.",
+                }
+                if wait_device_confirm(cid, confirm_event):
+                    yield {"type": "status", "text": f"Executando ferramenta {name}..."}
+                    result = execute_agent_tool(tool, settings)
+                else:
+                    result = "erro: o usuário não autorizou esta execução no celular."
+            else:
+                yield {"type": "status", "text": f"Executando ferramenta {name}..."}
+                result = execute_agent_tool(tool, settings)
             step = {"tool": name, "call": tool, "result": truncate(result, 2500)}
             steps.append(step)
             yield {"type": "step", "step": step}

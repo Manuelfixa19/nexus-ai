@@ -136,41 +136,49 @@ nexus
 ## 4c. Ponte do celular (armazenamento e comandos)
 
 O site no Render roda na nuvem e **não enxerga** o `/sdcard` do celular. Para
-dar à IA o mesmo acesso que o Termux, rode uma ponte **dentro do Termux**:
+dar à IA acesso ao aparelho, rode a ponte **dentro do Termux**. Cada conta tem
+o seu próprio token — não existe mais chave global do dono.
+
+Fluxo normal:
 
 ```bash
-pkg install python
-pip install websocket-client requests
-python ~/ponte_termux.py
+curl -fsSL https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/instalar-nexus.sh | bash
+nexus                    # cria a conta e salva o token da ponte
+nexus --armazenamento    # aceite a permissão de /sdcard no Android (uma vez)
+nexus --celular          # liga a ponte e deixa a janela aberta
 ```
 
 A ponte abre uma conexão de saída (WebSocket) para
 `wss://SEU-SITE.onrender.com/device`; não é preciso abrir porta no roteador.
-Enquanto ela estiver rodando, o dono pode, em **Configurações → Celular**:
+No site, **Configurações → Aparelho** mostra o status e permite:
 
-1. informar a **chave do dono** (`NEXUS_DEVICE_KEY`) uma vez por navegador;
-2. escolher **Desligado**, **Leitura** ou **Completo**;
-3. usar **Testar conexão**.
+1. escolher **Desligado**, **Leitura** (padrão) ou **Completo**;
+2. **Testar conexão**;
+3. **Pedir permissão de armazenamento** (roda `termux-setup-storage` no
+   aparelho, via ponte);
+4. **Desconectar** o aparelho.
 
 No modo **Completo**, as ferramentas (`ls`, `read`, `write`, `edit`, `shell`,
 `grep`, `find`, `cp`, `mv`, `rm`) rodam no Android/Termux, em `/sdcard` e na
-home. No modo **Leitura**, só consultas. Se a ponte cair, o site **não** usa o
-sandbox do servidor no lugar: a ferramenta devolve erro.
+home — e **cada comando que não é só leitura pede confirmação no site** antes
+de rodar. No modo **Leitura**, só consultas. Se a ponte cair, o topo mostra
+`site` e as ferramentas voltam ao sandbox do servidor (sem travar a conversa).
 
 Variáveis:
 
 | Variável | Para que serve |
 | --- | --- |
-| `NEXUS_DEVICE_KEY` | Chave que o dono digita no site. Sem ela, a ponte fica indisponível. |
-| `NEXUS_DEVICE_TOKEN` | Segredo que a ponte usa para conectar. Deve ser igual ao do `~/.nexus-ponte.env` no Termux. |
+| `NEXUS_SECRET` | Deriva o token de cada conta. Mantenha fixo para os tokens sobreviverem a reinícios. |
+| `NEXUS_DEVICE_TOKEN` | Opcional, só para instalações locais sem login. A ponte por conta usa o token de `~/.nexus-ponte.env`. |
+| `NEXUS_DEVICE_KEY` | Legado; não é mais necessário no fluxo por conta. |
 
 Segurança:
 
-- Quem tiver a chave do dono vincula o aparelho à **própria conta**; quem não
-  tiver continua no sandbox somente leitura.
-- O token da ponte fica só no servidor e no Termux; nunca vá para o navegador.
+- O token da ponte é derivado do `NEXUS_SECRET` e da conta; fica só no servidor
+  e no Termux. A rota `/api/device/setup` só entrega o token para a própria
+  conta logada.
 - O celular precisa estar ligado, online e com o Termux rodando.
-- Para parar o acesso, use **Desconectar celular** (ou desligue a ponte).
+- Para parar o acesso, use **Desconectar** (ou feche o Termux).
 
 ## 5. Segurança
 

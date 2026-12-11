@@ -1409,6 +1409,70 @@
       .topbar{padding:calc(6px + env(safe-area-inset-top)) 9px 6px}
       .welcome h3{font-size:24px}
     }
+
+    /* ===================== ABAS DAS CONFIGURAÇÕES ===================== */
+    .dialog-tabs{display:flex;gap:4px;padding:8px 12px;border-bottom:1px solid var(--line);background:rgba(2,6,4,.6);flex:none}
+    .dialog-tab{flex:1;padding:9px 8px;border-radius:7px;border:1px solid transparent;background:transparent;color:var(--muted);font-family:var(--mono);font-size:10.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
+    .dialog-tab:hover{color:var(--text)}
+    .dialog-tab.active{background:var(--accent-soft);border-color:var(--line);color:var(--accent)}
+    .tab-panel{display:none;flex-direction:column;gap:20px}
+    .tab-panel.active{display:flex}
+
+    .account-card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 15px;border-radius:10px;border:1px solid var(--line-2);background:linear-gradient(135deg,var(--accent-soft),transparent 70%)}
+    .account-main{display:flex;flex-direction:column;gap:3px;min-width:0}
+    .account-eyebrow{font-size:8.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted-2)}
+    .account-code{font-family:var(--mono);font-size:19px;letter-spacing:.14em;color:var(--text)}
+    .account-state{font-size:10.5px;color:var(--accent)}
+
+    .tool-card{padding:14px 15px;border-radius:10px;border:1px dashed var(--line-2);background:#020503}
+    .tool-head{display:flex;align-items:center;gap:9px;margin-bottom:9px;font-size:12.5px}
+    .tool-badge{font-family:var(--mono);font-size:10px;padding:3px 7px;border-radius:5px;background:var(--accent-soft);border:1px solid var(--line);color:var(--accent)}
+    .tool-desc{margin:0 0 10px;font-size:11px;line-height:1.6;color:var(--muted)}
+    .tool-desc code{background:var(--accent-soft);border:1px solid var(--line);border-radius:4px;padding:1px 5px;color:var(--accent);font-size:10.5px}
+    .tool-desc:last-child{margin-bottom:0}
+    .cmd-row{display:flex;align-items:stretch;gap:8px;margin:0 0 10px}
+    .cmd-row code{flex:1;min-width:0;padding:10px 11px;border-radius:7px;border:1px solid var(--line);background:#010403;color:var(--code-text);font-family:var(--mono);font-size:10.5px;line-height:1.6;white-space:pre-wrap;word-break:break-all}
+    .copy-btn{flex:none;align-self:stretch;padding:0 12px;border-radius:7px;border:1px solid var(--line-2);background:transparent;color:var(--muted);font-family:var(--mono);font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;cursor:pointer}
+    .copy-btn:hover{border-color:var(--accent);color:var(--accent)}
+    .link-btn{border:0;background:none;color:var(--muted-2);font-family:var(--mono);font-size:10px;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;padding:8px 6px}
+    .link-btn:hover{color:var(--accent)}
+
+    .advanced{border:1px solid var(--line);border-radius:9px;background:#020503;overflow:hidden}
+    .advanced>summary{list-style:none;cursor:pointer;padding:12px 14px;font-size:10.5px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;justify-content:space-between}
+    .advanced>summary::-webkit-details-marker{display:none}
+    .advanced>summary::after{content:"+";color:var(--accent);font-size:15px;line-height:1}
+    .advanced[open]>summary{border-bottom:1px solid var(--line);color:var(--text)}
+    .advanced[open]>summary::after{content:"–"}
+    .advanced .field{padding:0 14px;margin:14px 0}
+    .advanced .field:last-child{padding-bottom:16px}
+
+    .themes-mini{grid-template-columns:repeat(6,1fr);gap:6px}
+    .themes-mini .theme-card{padding:5px}
+    .themes-mini .swatch{height:22px}
+    .themes-mini .theme-card span{font-size:9px;font-weight:500}
+
+    .device-chip{display:inline-flex;align-items:center;gap:5px;padding:6px 9px;border-radius:7px;border:1px solid var(--line);background:transparent;font-family:var(--mono);font-size:9px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-2)}
+    .device-chip.on{color:var(--accent);border-color:var(--line-2)}
+    .device-chip .device-dot{width:6px;height:6px}
+
+    .confirm-dialog{max-width:520px}
+    .confirm-text{margin:0;font-size:13px;line-height:1.6;color:var(--text)}
+    .confirm-code{margin:0;padding:12px;border-radius:8px;border:1px solid var(--line);background:#010403;color:var(--code-text);font-family:var(--mono);font-size:11.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
+    .confirm-hint{margin:0;font-size:10.5px;line-height:1.5;color:var(--muted-2)}
+
+    .auth-tool{margin-top:18px;padding:12px;border-radius:8px;border:1px dashed var(--line-2);background:rgba(66,255,139,.03);text-align:left}
+    .auth-tool b{display:block;margin-bottom:6px;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+    .auth-tool code{display:block;margin-bottom:6px;padding:8px 10px;border-radius:5px;border:1px solid var(--line);background:#010403;color:var(--text);font-family:var(--mono);font-size:11.5px;word-break:break-all}
+    .auth-tool span{display:block;font-size:10px;line-height:1.5;color:var(--muted-2)}
+
+    @media (max-width:680px){
+      .dialog-tabs{padding:6px 10px}
+      .dialog-tab{font-size:10px;padding:9px 4px}
+      .account-code{font-size:17px}
+      .cmd-row code{font-size:10px}
+      .copy-btn{padding:0 10px;font-size:9px}
+      .themes-mini{grid-template-columns:repeat(3,1fr)}
+    }
   </style>
 </head>
 <body>
@@ -1440,6 +1504,11 @@
         <input class="auth-input" id="authCode" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="0000-0000-0000-0000-0000" maxlength="24" />
         <button class="auth-btn" id="authLoginBtn" type="button">Entrar</button>
         <button class="auth-link" id="authGoRegister" type="button">Criar conta</button>
+        <div class="auth-tool">
+          <b>Ou crie pelo Termux</b>
+          <code>nexus</code>
+          <span>Valida sua chave, cria a conta, mostra a senha e conecta o celular.</span>
+        </div>
       </div>
 
       <div id="authRegisterPanel" class="auth-hidden">
@@ -1522,6 +1591,7 @@
           </div>
         </div>
         <div class="top-actions">
+          <div class="device-chip" id="deviceChip" title="Onde as ferramentas rodam"><span class="device-dot"></span><span id="deviceChipText">site</span></div>
           <div class="model-tag" id="modelTag">modelo: ...</div>
           <button class="icon-btn mobile-history" id="historyBtn" type="button" title="Conversas" aria-label="Abrir conversas">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
@@ -1615,6 +1685,27 @@
     </div>
   </div>
 
+  <!-- ===================== CONFIRMAÇÃO NO CELULAR ===================== -->
+  <div class="modal" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="dialog confirm-dialog">
+      <div class="dialog-head">
+        <h3 id="confirmTitle">Confirmar no celular</h3>
+        <button class="icon-btn" id="confirmClose" type="button" aria-label="Fechar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="dialog-body">
+        <p class="confirm-text" id="confirmText">A IA quer executar um comando no seu celular.</p>
+        <pre class="confirm-code" id="confirmCode"></pre>
+        <p class="confirm-hint">Só autorize se você pediu isso. Nada roda no aparelho sem a sua resposta.</p>
+      </div>
+      <div class="dialog-foot">
+        <button class="btn" id="confirmDenyBtn" type="button">Recusar</button>
+        <button class="btn primary" id="confirmAllowBtn" type="button">Autorizar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ===================== LIGHTBOX ===================== -->
   <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Imagem ampliada">
     <button class="lb-close" id="lightboxClose" type="button" aria-label="Fechar imagem">
@@ -1637,179 +1728,218 @@
         </button>
       </div>
 
+      <div class="dialog-tabs" id="settingsTabs" role="tablist" aria-label="Seções das configurações">
+        <button class="dialog-tab active" type="button" role="tab" data-tab="conta" aria-selected="true">Conta</button>
+        <button class="dialog-tab" type="button" role="tab" data-tab="aparelho" aria-selected="false">Aparelho</button>
+        <button class="dialog-tab" type="button" role="tab" data-tab="ia" aria-selected="false">IA</button>
+      </div>
+
       <div class="dialog-body">
-        <div class="field">
-          <label>Tema</label>
-          <div class="themes" id="themeGrid">
-            <button class="theme-card" type="button" data-theme-opt="hacker">
-              <div class="swatch"><i style="background:#030604"></i><i style="background:#07110a"></i><i style="background:#42ff8b"></i><i style="background:#00e5ff"></i></div>
-              <span>Hacker</span>
-            </button>
-            <button class="theme-card" type="button" data-theme-opt="neon">
-              <div class="swatch"><i style="background:#05070d"></i><i style="background:#0b1830"></i><i style="background:#00f0ff"></i><i style="background:#a855f7"></i></div>
-              <span>Neon</span>
-            </button>
-            <button class="theme-card" type="button" data-theme-opt="violet">
-              <div class="swatch"><i style="background:#0a0614"></i><i style="background:#1b0f33"></i><i style="background:#c084fc"></i><i style="background:#f472b6"></i></div>
-              <span>Violeta</span>
-            </button>
-            <button class="theme-card" type="button" data-theme-opt="ice">
-              <div class="swatch"><i style="background:#04101a"></i><i style="background:#0a2440"></i><i style="background:#38bdf8"></i><i style="background:#22d3ee"></i></div>
-              <span>Gelo</span>
-            </button>
-            <button class="theme-card" type="button" data-theme-opt="amoled">
-              <div class="swatch"><i style="background:#000"></i><i style="background:#141414"></i><i style="background:#e5e5e5"></i><i style="background:#737373"></i></div>
-              <span>AMOLED</span>
-            </button>
-            <button class="theme-card" type="button" data-theme-opt="daylight">
-              <div class="swatch"><i style="background:#eef3fa"></i><i style="background:#ffffff"></i><i style="background:#2563eb"></i><i style="background:#7c3aed"></i></div>
-              <span>Claro</span>
-            </button>
-          </div>
-        </div>
 
-        <div class="field">
-          <label id="modelLabel">Modelo</label>
-          <button class="model-select" id="modelSelectBtn" type="button" aria-labelledby="modelLabel modelSelectedName">
-            <span class="ms-main">
-              <span class="ms-name" id="modelSelectedName">Carregando...</span>
-              <span class="ms-id" id="modelSelectedId"></span>
-              <span class="model-badges" id="modelBadges"></span>
-            </span>
-            <svg class="ms-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
-          </button>
-          <div class="desc" id="modelDesc">Carregando modelos da OpenRouter...</div>
-          <div class="test-row">
-            <button class="btn" id="testModelBtn" type="button">Testar modelo</button>
-            <span class="test-result" id="testModelResult"></span>
-          </div>
-        </div>
-
-        <div class="field">
-          <label for="tempInput">Temperatura</label>
-          <div class="range-row">
-            <input type="range" id="tempInput" min="0" max="2" step="0.1" value="0.4" />
-            <span class="range-val" id="tempVal">0.4</span>
-          </div>
-          <div class="desc">Baixa = mais previsível. Alta = mais criativa.</div>
-        </div>
-
-        <div class="field">
-          <label for="tokensInput">Máximo de tokens</label>
-          <input class="input" id="tokensInput" type="number" min="100" max="8000" step="100" value="1400" inputmode="numeric" />
-        </div>
-
-        <div class="field">
-          <label>Ferramentas do agente</label>
-          <div class="seg" id="toolsSeg">
-            <button type="button" data-tools="off">Desligadas<small>só conversa</small></button>
-            <button type="button" data-tools="read">Somente leitura<small>ler, listar, buscar</small></button>
-            <button type="button" data-tools="full">Completas<small>também escreve e executa</small></button>
-          </div>
-          <div class="desc" id="toolsDesc">No modo completo a IA pode rodar comandos e alterar arquivos neste dispositivo. Use com consciência.</div>
-        </div>
-
-        <div class="field">
-          <label for="workdirInput">Pasta de trabalho da IA</label>
-          <input class="input" id="workdirInput" type="text" spellcheck="false" placeholder="Vazio = pasta do projeto (ex.: /sdcard ou /home/voce)" />
-          <div class="desc" id="envDesc">Ambiente: detectando...</div>
-        </div>
-
-        <div class="field">
-          <label>Acesso ao armazenamento</label>
-          <label class="toggle-row" for="allowStorage">
-            <input type="checkbox" id="allowStorage" />
-            <span class="toggle-text">
-              <b>Permitir arquivos fora da pasta de trabalho</b>
-              <small id="storageDesc">Quando desligado, a IA só lê e escreve dentro da pasta de trabalho. No Termux, rode <b>termux-setup-storage</b> uma vez para liberar o /sdcard.</small>
-            </span>
-          </label>
-        </div>
-
-        <div class="field" id="keyField">
-          <label>Sua chave OpenRouter</label>
-          <div class="device-box">
-            <div class="device-head">
-              <span class="device-dot" id="keyDot" aria-hidden="true"></span>
-              <b id="keyStatus">Verificando chave…</b>
+        <!-- ===================== CONTA ===================== -->
+        <section class="tab-panel active" data-tab-panel="conta">
+          <div class="account-card">
+            <div class="account-main">
+              <span class="account-eyebrow">Conta conectada</span>
+              <b class="account-code" id="accountCode">•••• ----</b>
+              <span class="account-state" id="accountState">Verificando…</span>
             </div>
-            <div class="desc" id="keyDesc">Cada conta usa a própria chave. A chave do dono não é usada para outras pessoas.</div>
-            <input class="input" id="orKeyInput" type="password" placeholder="Cole sua chave: sk-or-v1-…" autocomplete="off" spellcheck="false" />
-            <div class="device-actions">
-              <button class="btn primary" id="orKeySaveBtn" type="button">Conectar / trocar chave</button>
-              <button class="btn" id="orKeyRemoveBtn" type="button" hidden>Remover chave</button>
+            <button class="btn" id="logoutBtn" type="button" hidden>Sair</button>
+          </div>
+
+          <div class="tool-card">
+            <div class="tool-head">
+              <span class="tool-badge">$ nexus</span>
+              <b>Criar conta e entrar pelo Termux</b>
             </div>
-            <div class="desc" id="keyInfo" style="margin-top:10px"></div>
-            <input class="input" id="orClaimInput" type="text" placeholder="Código de conexão (da ferramenta nexus)" autocomplete="off" spellcheck="false" style="margin-top:10px" />
-            <div class="device-actions">
-              <button class="btn" id="orClaimBtn" type="button">Importar código de conexão</button>
+            <p class="tool-desc">A ferramenta valida sua chave OpenRouter, cria a conta, mostra a senha e conecta o celular. No Termux, rode:</p>
+            <div class="cmd-row">
+              <code id="toolCommand">curl -fsSL https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/instalar-nexus.sh | bash
+nexus</code>
+              <button class="copy-btn" id="copyToolBtn" type="button" aria-label="Copiar comando">copiar</button>
             </div>
-            <div class="desc" style="margin-top:10px">
-              Sem chave ainda? Crie uma conta grátis na OpenRouter e pegue sua chave em
-              <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>.
-              No Termux, rode <code>nexus</code> para validar sua chave e criar sua conta automaticamente.
+            <p class="tool-desc"><code>nexus --celular</code> liga o aparelho • <code>nexus --status</code> mostra tudo.</p>
+          </div>
+
+          <div class="field" id="keyField">
+            <label>Sua chave OpenRouter</label>
+            <div class="device-box">
+              <div class="device-head">
+                <span class="device-dot" id="keyDot" aria-hidden="true"></span>
+                <b id="keyStatus">Verificando chave…</b>
+              </div>
+              <div class="desc" id="keyDesc">Cada conta usa a própria chave. A chave do dono não é usada para outras pessoas.</div>
+              <input class="input" id="orKeyInput" type="password" placeholder="Cole sua chave: sk-or-v1-…" autocomplete="off" spellcheck="false" />
+              <div class="device-actions">
+                <button class="btn primary" id="orKeySaveBtn" type="button">Conectar / trocar chave</button>
+                <button class="btn" id="orKeyRemoveBtn" type="button" hidden>Remover chave</button>
+              </div>
+              <div class="desc" id="keyInfo" style="margin-top:10px"></div>
+              <input class="input" id="orClaimInput" type="text" placeholder="Código de conexão (da ferramenta nexus)" autocomplete="off" spellcheck="false" style="margin-top:10px" />
+              <div class="device-actions">
+                <button class="btn" id="orClaimBtn" type="button">Importar código de conexão</button>
+              </div>
+              <div class="desc" style="margin-top:10px">
+                Sem chave ainda? Crie uma conta grátis na OpenRouter e pegue sua chave em
+                <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>.
+              </div>
             </div>
           </div>
-        </div>
+        </section>
 
-        <div class="field" id="deviceField" hidden>
-          <label>Celular (Termux)</label>
+        <!-- ===================== APARELHO ===================== -->
+        <section class="tab-panel" data-tab-panel="aparelho">
           <div class="device-box">
             <div class="device-head">
               <span class="device-dot" id="deviceDot" aria-hidden="true"></span>
               <b id="deviceStatus">Verificando…</b>
             </div>
-            <div class="desc" id="deviceDesc">Conecte o celular para a IA ler, escrever e rodar comandos nele.</div>
+            <div class="desc" id="deviceDesc">O acesso ao aparelho só funciona enquanto o Termux estiver rodando.</div>
 
-            <div id="deviceClaimBox">
-              <input class="input" id="deviceKeyInput" type="password" placeholder="Chave do dono (NEXUS_DEVICE_KEY)" autocomplete="off" spellcheck="false" />
-              <div class="device-actions">
-                <button class="btn primary" id="deviceClaimBtn" type="button">Conectar meu celular</button>
+            <div id="deviceOfflineBox">
+              <p class="tool-desc">Abra o Termux e deixe a ponte ligada:</p>
+              <div class="cmd-row">
+                <code id="deviceCommand">nexus --celular</code>
+                <button class="copy-btn" id="copyDeviceBtn" type="button" aria-label="Copiar comando">copiar</button>
               </div>
+              <p class="tool-desc">Para liberar o `/sdcard`, rode uma vez no Termux: <code>nexus --armazenamento</code></p>
             </div>
 
-            <div id="deviceOwnerBox" hidden>
+            <div id="deviceOnlineBox" hidden>
               <div class="seg" id="deviceModeSeg" role="group" aria-label="Modo de acesso ao celular">
-                <button type="button" data-device-mode="off">Desligado<small>site usa o servidor</small></button>
+                <button type="button" data-device-mode="off">Desligado<small>só o site</small></button>
                 <button type="button" data-device-mode="read">Leitura<small>só consulta</small></button>
-                <button type="button" data-device-mode="full">Completo<small>arquivos + comandos</small></button>
+                <button type="button" data-device-mode="full">Completo<small>com confirmação</small></button>
               </div>
               <div class="device-actions">
                 <button class="btn" id="deviceCheckBtn" type="button">Testar conexão</button>
-                <button class="btn" id="deviceForgetBtn" type="button">Desconectar celular</button>
+                <button class="btn" id="deviceStorageBtn" type="button">Pedir permissão de armazenamento</button>
+                <button class="btn" id="deviceForgetBtn" type="button">Desconectar</button>
               </div>
               <div class="device-check" id="deviceCheckResult" hidden></div>
-              <div class="desc" style="margin-top:10px">
-                No Termux do celular, deixe a ponte rodando:<br>
-                <code>pkg install python &amp;&amp; pip install websocket-client requests</code><br>
-                <code>python ~/ponte_termux.py</code><br>
-                O celular precisa estar ligado, online e com o Termux aberto.
-              </div>
+              <div class="device-check" id="deviceStorageResult" hidden></div>
               <div class="desc" id="deviceInfo" style="margin-top:8px"></div>
             </div>
+
+            <div class="desc" id="deviceStorageState" style="margin-top:10px"></div>
           </div>
-        </div>
 
-        <div class="field">
-          <label>Locais do dispositivo</label>
-          <div class="loc-chips" id="locChips"></div>
-          <div class="desc">Toque em um local para usá-lo como pasta de trabalho. Para escrever e executar, use <b>Ferramentas: Completas</b>. Depois clique em Salvar.</div>
-          <div class="cap-list" id="capList"></div>
-          <button class="btn" id="fullAccessBtn" type="button" style="margin-top:10px">Ativar acesso total do dispositivo</button>
-        </div>
+          <div class="field">
+            <label>Acesso ao armazenamento</label>
+            <label class="toggle-row" for="allowStorage">
+              <input type="checkbox" id="allowStorage" />
+              <span class="toggle-text">
+                <b>Permitir arquivos fora da pasta de trabalho</b>
+                <small id="storageDesc">Quando desligado, a IA só lê e escreve dentro da pasta de trabalho.</small>
+              </span>
+            </label>
+          </div>
 
-        <div class="field">
-          <label for="promptInput">Prompt do sistema</label>
-          <textarea class="input" id="promptInput" spellcheck="false" placeholder="Como a IA deve se comportar..."></textarea>
-          <div class="desc"><span id="promptCount">0</span> caracteres</div>
-        </div>
+          <div class="field">
+            <label>Pastas do aparelho</label>
+            <div class="loc-chips" id="locChips"></div>
+            <div class="desc">Toque em um local para usá-lo como pasta de trabalho. Depois clique em Salvar.</div>
+            <div class="cap-list" id="capList"></div>
+            <button class="btn" id="fullAccessBtn" type="button" style="margin-top:10px">Liberar acesso total</button>
+          </div>
+        </section>
+
+        <!-- ===================== IA ===================== -->
+        <section class="tab-panel" data-tab-panel="ia">
+          <div class="field">
+            <label id="modelLabel">Modelo</label>
+            <button class="model-select" id="modelSelectBtn" type="button" aria-labelledby="modelLabel modelSelectedName">
+              <span class="ms-main">
+                <span class="ms-name" id="modelSelectedName">Carregando...</span>
+                <span class="ms-id" id="modelSelectedId"></span>
+                <span class="model-badges" id="modelBadges"></span>
+              </span>
+              <svg class="ms-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="desc" id="modelDesc">Carregando modelos da OpenRouter...</div>
+            <div class="test-row">
+              <button class="btn" id="testModelBtn" type="button">Testar modelo</button>
+              <span class="test-result" id="testModelResult"></span>
+            </div>
+          </div>
+
+          <details class="advanced" id="advancedBox">
+            <summary>Avançado</summary>
+
+            <div class="field">
+              <label for="tempInput">Temperatura</label>
+              <div class="range-row">
+                <input type="range" id="tempInput" min="0" max="2" step="0.1" value="0.4" />
+                <span class="range-val" id="tempVal">0.4</span>
+              </div>
+              <div class="desc">Baixa = mais previsível. Alta = mais criativa.</div>
+            </div>
+
+            <div class="field">
+              <label for="tokensInput">Máximo de tokens</label>
+              <input class="input" id="tokensInput" type="number" min="100" max="8000" step="100" value="1400" inputmode="numeric" />
+            </div>
+
+            <div class="field">
+              <label>Ferramentas do agente</label>
+              <div class="seg" id="toolsSeg">
+                <button type="button" data-tools="off">Desligadas<small>só conversa</small></button>
+                <button type="button" data-tools="read">Somente leitura<small>ler, listar, buscar</small></button>
+                <button type="button" data-tools="full">Completas<small>também escreve e executa</small></button>
+              </div>
+              <div class="desc" id="toolsDesc">No modo completo a IA pode rodar comandos e alterar arquivos neste dispositivo. Use com consciência.</div>
+            </div>
+
+            <div class="field">
+              <label for="workdirInput">Pasta de trabalho da IA</label>
+              <input class="input" id="workdirInput" type="text" spellcheck="false" placeholder="Vazio = pasta do projeto (ex.: /sdcard ou /home/voce)" />
+              <div class="desc" id="envDesc">Ambiente: detectando...</div>
+            </div>
+
+            <div class="field">
+              <label for="promptInput">Prompt do sistema</label>
+              <textarea class="input" id="promptInput" spellcheck="false" placeholder="Como a IA deve se comportar..."></textarea>
+              <div class="desc"><span id="promptCount">0</span> caracteres</div>
+            </div>
+
+            <div class="field">
+              <label>Tema</label>
+              <div class="themes themes-mini" id="themeGrid">
+                <button class="theme-card" type="button" data-theme-opt="hacker">
+                  <div class="swatch"><i style="background:#030604"></i><i style="background:#07110a"></i><i style="background:#42ff8b"></i><i style="background:#00e5ff"></i></div>
+                  <span>Hacker</span>
+                </button>
+                <button class="theme-card" type="button" data-theme-opt="neon">
+                  <div class="swatch"><i style="background:#05070d"></i><i style="background:#0b1830"></i><i style="background:#00f0ff"></i><i style="background:#a855f7"></i></div>
+                  <span>Neon</span>
+                </button>
+                <button class="theme-card" type="button" data-theme-opt="violet">
+                  <div class="swatch"><i style="background:#0a0614"></i><i style="background:#1b0f33"></i><i style="background:#c084fc"></i><i style="background:#f472b6"></i></div>
+                  <span>Violeta</span>
+                </button>
+                <button class="theme-card" type="button" data-theme-opt="ice">
+                  <div class="swatch"><i style="background:#04101a"></i><i style="background:#0a2440"></i><i style="background:#38bdf8"></i><i style="background:#22d3ee"></i></div>
+                  <span>Gelo</span>
+                </button>
+                <button class="theme-card" type="button" data-theme-opt="amoled">
+                  <div class="swatch"><i style="background:#000"></i><i style="background:#141414"></i><i style="background:#e5e5e5"></i><i style="background:#737373"></i></div>
+                  <span>AMOLED</span>
+                </button>
+                <button class="theme-card" type="button" data-theme-opt="daylight">
+                  <div class="swatch"><i style="background:#eef3fa"></i><i style="background:#ffffff"></i><i style="background:#2563eb"></i><i style="background:#7c3aed"></i></div>
+                  <span>Claro</span>
+                </button>
+              </div>
+            </div>
+          </details>
+        </section>
+
       </div>
 
       <div class="dialog-foot">
         <span class="account-line" id="accountLabel"></span>
         <span class="save-state" id="saveState"></span>
-        <button class="btn" id="logoutBtn" type="button" hidden>Sair da conta</button>
-        <button class="btn" id="resetSettings" type="button">Restaurar</button>
+        <button class="link-btn" id="resetSettings" type="button">restaurar</button>
         <button class="btn primary" id="saveSettings" type="button">Salvar</button>
       </div>
     </div>
@@ -1884,19 +2014,37 @@
     const logoutBtn = document.getElementById('logoutBtn');
     const accountLabel = document.getElementById('accountLabel');
 
-    const deviceField = document.getElementById('deviceField');
     const deviceDot = document.getElementById('deviceDot');
     const deviceStatus = document.getElementById('deviceStatus');
     const deviceDesc = document.getElementById('deviceDesc');
-    const deviceClaimBox = document.getElementById('deviceClaimBox');
-    const deviceOwnerBox = document.getElementById('deviceOwnerBox');
-    const deviceKeyInput = document.getElementById('deviceKeyInput');
-    const deviceClaimBtn = document.getElementById('deviceClaimBtn');
+    const deviceOfflineBox = document.getElementById('deviceOfflineBox');
+    const deviceOnlineBox = document.getElementById('deviceOnlineBox');
     const deviceModeSeg = document.getElementById('deviceModeSeg');
     const deviceCheckBtn = document.getElementById('deviceCheckBtn');
     const deviceForgetBtn = document.getElementById('deviceForgetBtn');
     const deviceCheckResult = document.getElementById('deviceCheckResult');
     const deviceInfo = document.getElementById('deviceInfo');
+    const deviceCommand = document.getElementById('deviceCommand');
+    const copyDeviceBtn = document.getElementById('copyDeviceBtn');
+    const deviceStorageBtn = document.getElementById('deviceStorageBtn');
+    const deviceStorageResult = document.getElementById('deviceStorageResult');
+    const deviceStorageState = document.getElementById('deviceStorageState');
+    const deviceChip = document.getElementById('deviceChip');
+    const deviceChipText = document.getElementById('deviceChipText');
+
+    const accountCode = document.getElementById('accountCode');
+    const accountState = document.getElementById('accountState');
+    const settingsTabs = document.getElementById('settingsTabs');
+    const tabPanels = Array.from(document.querySelectorAll('[data-tab-panel]'));
+    const toolCommand = document.getElementById('toolCommand');
+    const copyToolBtn = document.getElementById('copyToolBtn');
+
+    const confirmModal = document.getElementById('confirmModal');
+    const confirmText = document.getElementById('confirmText');
+    const confirmCode = document.getElementById('confirmCode');
+    const confirmAllowBtn = document.getElementById('confirmAllowBtn');
+    const confirmDenyBtn = document.getElementById('confirmDenyBtn');
+    const confirmClose = document.getElementById('confirmClose');
 
     const modal = document.getElementById('settingsModal');
     const closeSettings = document.getElementById('closeSettings');
@@ -2679,6 +2827,8 @@
               }
               full += ev.text || '';
               schedulePaint();
+            } else if (ev.type === 'confirm') {
+              openConfirm(ev);
             } else if (ev.type === 'error') {
               errorMsg = ev.error || 'Erro desconhecido';
             } else if (ev.type === 'done') {
@@ -3090,6 +3240,8 @@
         try { parts.push('Verificada em ' + new Date(info.checked_at * 1000).toLocaleString('pt-BR')); } catch (e) {}
       }
       keyInfo.textContent = parts.join(' • ');
+      if (accountCode) accountCode.textContent = d.account ? '•••• ' + d.account : '•••• ----';
+      if (accountState) accountState.textContent = has ? 'Chave conectada' : 'Falta conectar a chave';
     }
 
     async function saveAccountKey() {
@@ -3167,56 +3319,77 @@
     });
 
     /* ---------------- celular (ponte) ---------------- */
+    let deviceSetupLoaded = false;
+
     function renderDevice(device) {
-      if (!deviceField) return;
       const d = device || {};
-      deviceField.hidden = !d.enabled;
-      if (!d.enabled) return;
-      const owner = !!d.owner;
-      deviceClaimBox.hidden = owner;
-      deviceOwnerBox.hidden = !owner;
-      deviceDot.className = 'device-dot' + (d.connected ? ' on' : (owner ? ' warn' : ''));
-      if (!owner) {
-        deviceStatus.textContent = 'Celular ainda não vinculado';
-        deviceDesc.textContent = 'Informe a chave do dono para permitir que a IA use o armazenamento e os comandos deste celular.';
-        return;
-      }
-      deviceStatus.textContent = d.connected ? 'Celular conectado' : 'Celular desconectado';
-      deviceDesc.textContent = d.connected
-        ? 'A IA pode agir no celular conforme o modo escolhido abaixo.'
-        : 'Ligue o celular, abra o Termux e deixe a ponte rodando.';
-      const mode = d.mode || 'off';
+      const connected = !!d.connected;
+      const mode = d.mode || 'read';
+
+      deviceDot.className = 'device-dot' + (connected ? ' on' : '');
+      deviceStatus.textContent = connected ? 'Celular conectado' : 'Celular desconectado';
+      deviceDesc.textContent = connected
+        ? 'O site está falando com este aparelho pelo Termux.'
+        : 'Para a IA ler arquivos e rodar comandos no aparelho, abra o Termux e deixe a ponte ligada.';
+
+      deviceOfflineBox.hidden = connected;
+      deviceOnlineBox.hidden = !connected;
+
       deviceModeSeg.querySelectorAll('button').forEach((b) => {
         b.classList.toggle('active', b.dataset.deviceMode === mode);
       });
+
       const info = d.info || {};
-      deviceInfo.textContent = d.connected && info.home
-        ? 'Base: ' + info.home + (info.roots && info.roots.length ? ' • ' + info.roots.join(', ') : '')
-        : '';
+      if (connected) {
+        const storage = d.storage || info.storage || {};
+        deviceInfo.textContent = info.home
+          ? 'Base: ' + info.home + (info.roots && info.roots.length ? ' • ' + info.roots.join(', ') : '')
+          : '';
+        deviceStorageState.textContent = storage.ok
+          ? 'Armazenamento: liberado (' + (storage.path || '/sdcard') + ')'
+          : 'Armazenamento: sem permissão. Toque em “Pedir permissão de armazenamento”.';
+      } else {
+        deviceStorageState.textContent = '';
+      }
+
+      deviceChip.classList.toggle('on', connected && mode !== 'off');
+      deviceChipText.textContent = connected && mode !== 'off' ? 'celular' : 'site';
     }
 
-    async function claimDevice() {
-      const key = deviceKeyInput.value.trim();
-      if (!key) { toast('Digite a chave do dono', true); return; }
-      deviceClaimBtn.disabled = true;
-      deviceClaimBtn.textContent = 'Conectando...';
+    async function loadDeviceSetup() {
+      if (deviceSetupLoaded) return;
+      deviceSetupLoaded = true;
       try {
-        const r = await fetch('/api/device/claim', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ key }),
-        });
+        const r = await fetch('/api/device/setup', { cache: 'no-store' });
         const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(data.error || 'chave inválida');
-        deviceKeyInput.value = '';
-        renderDevice(data);
-        toast('Celular vinculado à sua conta');
-        loadConfig();
+        if (r.ok && data.command) {
+          deviceCommand.textContent = data.command;
+          deviceCommand.title = data.manual || '';
+        }
+      } catch (e) {}
+    }
+
+    function copyText(text, okMessage) {
+      const done = () => toast(okMessage || 'Copiado');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+      } else {
+        fallbackCopy(text, done);
+      }
+    }
+    function fallbackCopy(text, done) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        done();
       } catch (e) {
-        toast(e.message, true);
-      } finally {
-        deviceClaimBtn.disabled = false;
-        deviceClaimBtn.textContent = 'Conectar meu celular';
+        toast('Não consegui copiar', true);
       }
     }
 
@@ -3256,29 +3429,49 @@
       }
     }
 
+    async function requestStorage() {
+      deviceStorageBtn.disabled = true;
+      deviceStorageResult.hidden = false;
+      deviceStorageResult.className = 'device-check';
+      deviceStorageResult.textContent = 'Pedindo permissão ao Android...';
+      try {
+        const r = await fetch('/api/device/storage', { method: 'POST' });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || 'não consegui pedir a permissão');
+        const ok = String(data.output || '').startsWith('OK');
+        deviceStorageResult.className = 'device-check ' + (ok ? 'ok' : 'bad');
+        deviceStorageResult.textContent = data.output || 'Aceite a permissão no celular.';
+        loadConfig();
+      } catch (e) {
+        deviceStorageResult.className = 'device-check bad';
+        deviceStorageResult.textContent = e.message;
+      } finally {
+        deviceStorageBtn.disabled = false;
+      }
+    }
+
     async function forgetDevice() {
-      if (!window.confirm('Desvincular o celular desta conta? A IA deixa de acessar o aparelho.')) return;
+      if (!window.confirm('Desconectar o celular desta conta? A IA deixa de acessar o aparelho.')) return;
       try {
         const r = await fetch('/api/device/forget', { method: 'POST' });
         const data = await r.json().catch(() => ({}));
         renderDevice(data);
         deviceCheckResult.hidden = true;
         loadConfig();
-        toast('Celular desvinculado');
+        toast('Celular desconectado');
       } catch (e) {
-        toast('Não consegui desvincular', true);
+        toast('Não consegui desconectar', true);
       }
     }
 
-    deviceClaimBtn.addEventListener('click', claimDevice);
-    deviceKeyInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); claimDevice(); }
-    });
     deviceModeSeg.querySelectorAll('button').forEach((b) => {
       b.addEventListener('click', () => setDeviceMode(b.dataset.deviceMode));
     });
     deviceCheckBtn.addEventListener('click', checkDevice);
     deviceForgetBtn.addEventListener('click', forgetDevice);
+    deviceStorageBtn.addEventListener('click', requestStorage);
+    if (copyDeviceBtn) copyDeviceBtn.addEventListener('click', () => copyText(deviceCommand.textContent, 'Comando copiado'));
+    if (copyToolBtn) copyToolBtn.addEventListener('click', () => copyText(toolCommand.textContent, 'Comando copiado'));
 
     function renderCapabilities(caps) {
       if (!caps) return;
@@ -3391,6 +3584,80 @@
       }
     }
 
+    /* ---------------- confirmação de comandos no celular ---------------- */
+    let pendingConfirm = null;
+
+    function openConfirm(event) {
+      pendingConfirm = event;
+      confirmText.textContent = event.text || ('A IA quer executar ' + (event.tool || 'um comando') + ' no seu celular.');
+      let code = '';
+      try {
+        code = JSON.stringify(event.call || {}, null, 2);
+      } catch (e) {
+        code = String(event.call || '');
+      }
+      confirmCode.textContent = code;
+      confirmModal.classList.add('open');
+      setStatus('warn', 'Confirmar no celular', 'A IA quer executar ' + (event.tool || 'um comando') + ' no aparelho.');
+    }
+
+    function closeConfirm() {
+      pendingConfirm = null;
+      confirmModal.classList.remove('open');
+    }
+
+    async function answerConfirm(approve) {
+      const item = pendingConfirm;
+      if (!item) return;
+      confirmAllowBtn.disabled = true;
+      confirmDenyBtn.disabled = true;
+      try {
+        await fetch('/api/device/confirm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: item.id, approve: !!approve }),
+        });
+      } catch (e) {}
+      confirmAllowBtn.disabled = false;
+      confirmDenyBtn.disabled = false;
+      closeConfirm();
+      toast(approve ? 'Autorizado no celular' : 'Recusado');
+    }
+
+    confirmAllowBtn.addEventListener('click', () => answerConfirm(true));
+    confirmDenyBtn.addEventListener('click', () => answerConfirm(false));
+    confirmClose.addEventListener('click', () => answerConfirm(false));
+
+    /* ---------------- abas das configurações ---------------- */
+    function showSettingsTab(name) {
+      if (settingsTabs) {
+        settingsTabs.querySelectorAll('[data-tab]').forEach((b) => {
+          const active = b.dataset.tab === name;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+      }
+      tabPanels.forEach((panel) => panel.classList.toggle('active', panel.dataset.tabPanel === name));
+      dialogBody.scrollTop = 0;
+      if (name === 'aparelho') loadDeviceSetup();
+    }
+    if (settingsTabs) {
+      settingsTabs.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-tab]');
+        if (btn) showSettingsTab(btn.dataset.tab);
+      });
+    }
+
+    async function refreshDeviceStatus() {
+      if (!deviceChip || document.hidden) return;
+      try {
+        const r = await fetch('/api/device/status', { cache: 'no-store' });
+        if (!r.ok) return;
+        renderDevice(await r.json());
+      } catch (e) {}
+    }
+    setInterval(refreshDeviceStatus, 20000);
+
     async function openSettings() {
       try {
         const r = await fetch('/api/settings', { cache: 'no-store' });
@@ -3401,8 +3668,10 @@
         return;
       }
       modal.classList.add('open');
+      showSettingsTab('conta');
       dialogBody.scrollTop = 0;
       loadModels();
+      loadDeviceSetup();
     }
     function closeModal() {
       closeModelPicker();
@@ -3914,6 +4183,7 @@
       if (authState.enabled) {
         logoutBtn.hidden = false;
         accountLabel.textContent = authState.account ? 'Conta •••• ' + authState.account : '';
+        if (accountCode) accountCode.textContent = authState.account ? '•••• ' + authState.account : '•••• ----';
       }
       bootApp();
       importPendingClaim();

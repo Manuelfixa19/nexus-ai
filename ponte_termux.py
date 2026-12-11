@@ -98,6 +98,19 @@ def roots_for(base: Path) -> list[str]:
     return roots
 
 
+def storage_state() -> dict:
+    path = Path("/sdcard") if Path("/sdcard").exists() else Path("/storage/emulated/0")
+    try:
+        ok = path.is_dir() and os.access(path, os.R_OK)
+    except OSError:
+        ok = False
+    return {
+        "path": str(path),
+        "ok": ok,
+        "downloads": (path / "Download").is_dir(),
+    }
+
+
 def hello_payload(base: Path) -> dict:
     return {
         "type": "hello",
@@ -105,6 +118,7 @@ def hello_payload(base: Path) -> dict:
         "platform": f"{platform.system()} {platform.release()} (Android/Termux)",
         "home": str(base),
         "roots": roots_for(base),
+        "storage": storage_state(),
     }
 
 
@@ -188,7 +202,12 @@ def connect_loop(url: str, token: str, base: Path, agent) -> None:
             )
             ws.settimeout(RECV_TIMEOUT)
             send(ws, hello_payload(base))
+            storage = storage_state()
             log("conectado. O site já pode usar este celular.")
+            if storage["ok"]:
+                log(f"armazenamento: liberado ({storage['path']})")
+            else:
+                log("armazenamento: PENDENTE — rode `termux-setup-storage` e aceite no Android.")
             delay = 3
             last_ping = time.time()
             while True:
