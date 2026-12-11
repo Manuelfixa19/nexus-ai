@@ -174,6 +174,10 @@ nexus
 Também dá para colar a chave direto no site, em **Configurações → Conta**.
 A chave fica criptografada apenas na sua sessão.
 
+As preferências de IA (modelo, temperatura, limite de tokens e prompt) também
+são salvas **por conta**: o que você escolher em **Configurações → IA** não
+muda para as outras pessoas.
+
 ## Celular no site hospedado (ponte)
 
 O site na nuvem não acessa o `/sdcard` sozinho. Quem faz a ponte é o Termux,

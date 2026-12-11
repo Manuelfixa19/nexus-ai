@@ -219,6 +219,43 @@ def test_stream_tool():
     assert any(e.get("type") == "done" for e in events), events[-3:]
 
 
+def test_account_settings_isolation():
+    """Cada conta deve ter suas próprias preferências de IA (sem vazar)."""
+    sys.path.insert(0, str(ROOT))
+    import web.server as srv
+
+    tmp = Path(tempfile.mkdtemp(prefix="nexus_contas_"))
+    old_auth = srv.AUTH_ENABLED
+    old_file = srv.ACCOUNT_SETTINGS_FILE
+    old_map = dict(srv._account_settings)
+    srv.AUTH_ENABLED = True
+    srv.ACCOUNT_SETTINGS_FILE = tmp / "settings-accounts.json"
+    srv._account_settings.clear()
+    try:
+        a = srv.save_settings_for_account(
+            "111", {"model": "modelo-a", "system_prompt": "prompt da conta A"}
+        )
+        assert a["model"] == "modelo-a", a
+
+        b = srv.settings_for_account("222")
+        assert b["model"] == srv.DEFAULT_SETTINGS["model"], b
+        assert "prompt da conta A" not in b["system_prompt"], b["system_prompt"]
+
+        srv.save_settings_for_account("222", {"model": "modelo-b"})
+        assert srv.settings_for_account("111")["model"] == "modelo-a"
+        assert srv.settings_for_account("222")["model"] == "modelo-b"
+
+        stored = json.loads(srv.ACCOUNT_SETTINGS_FILE.read_text(encoding="utf-8"))
+        assert stored["111"]["model"] == "modelo-a", stored
+        assert stored["222"]["model"] == "modelo-b", stored
+    finally:
+        srv.AUTH_ENABLED = old_auth
+        srv.ACCOUNT_SETTINGS_FILE = old_file
+        srv._account_settings.clear()
+        srv._account_settings.update(old_map)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_html():
     html = (ROOT / "web" / "index.html").read_text()
     for needle in [
@@ -476,7 +513,7 @@ def test_device_bridge():
                 srv.device_bridge.set_info(self, payload)
                 return
             reply = {"id": payload.get("id"), "ok": True, "output": "pong:" + str(payload.get("tool"))}
-            threading.Thread(target=lambda: srv.device_bridge.handle(reply), daemon=True).start()
+            threading.Thread(target=lambda: srv.device_bridge.handle(self, reply), daemon=True).start()
 
         def close(self):
             pass
@@ -496,6 +533,24 @@ def test_device_bridge():
         cid2, event2 = srv.register_device_confirm("12345678", {"tool": "shell"})
         assert srv.resolve_device_confirm(cid2, "12345678", False) is True
         assert srv.wait_device_confirm(cid2, event2) is False
+
+        # Nenhuma conta pode responder pelo job de outra.
+        ws2 = FakeWS()
+        srv.device_bridge.attach(ws2, "87654321")
+        box = {"event": threading.Event(), "result": None, "error": None, "account_id": "12345678"}
+        srv.device_bridge._pending["job-x"] = box
+        srv.device_bridge.handle(ws2, {"id": "job-x", "ok": True, "output": "falso"})
+        assert not box["event"].is_set(), "outra conta respondeu pelo job"
+        srv.device_bridge.handle(ws, {"id": "job-x", "ok": True, "output": "certo"})
+        assert box["event"].is_set() and box["result"]["output"] == "certo", box
+
+        # Desconectar uma conta não pode derrubar o job de outra.
+        box2 = {"event": threading.Event(), "result": None, "error": None, "account_id": "12345678"}
+        srv.device_bridge._pending["job-y"] = box2
+        srv.device_bridge.detach(ws2)
+        assert "job-y" in srv.device_bridge._pending, "desconexão de outra conta derrubou o job"
+        assert not box2["event"].is_set()
+        srv.device_bridge._pending.pop("job-y", None)
     finally:
         srv.device_bridge.drop("12345678")
     assert not srv.device_bridge.connected("12345678")
@@ -508,6 +563,7 @@ def main():
     check("ferramentas (write/read/edit/grep/find/cp/mv/rm)", test_tools)
     check("pasta base do celular (/sdcard)", test_bridge_storage)
     check("ferramenta depois de texto (streaming)", test_stream_tool)
+    check("configurações separadas por conta", test_account_settings_isolation)
     check("interface (HTML/JS)", test_html)
     check("ponte do celular (token + confirmação)", test_device_bridge)
     check("servidor + API + agente", test_server)

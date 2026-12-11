@@ -132,6 +132,8 @@ nexus
 
 - Opcional: `NEXUS_KEY_SECRET` separado do `NEXUS_SECRET` para criptografar
   as chaves. Trocar qualquer um dos dois invalida conexões já feitas.
+- Modelo, temperatura, limite de tokens e prompt são salvos **por conta**;
+  uma conta não vê nem altera as preferências de outra.
 
 ## 4c. Ponte do celular (armazenamento e comandos)
 

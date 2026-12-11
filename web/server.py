@@ -53,6 +53,7 @@ from agent_tools import (  # noqa: E402
 )
 
 SETTINGS_FILE = ROOT / "settings.json"
+ACCOUNT_SETTINGS_FILE = ROOT / "settings-accounts.json"
 ENV_FILE = ROOT / ".env"
 
 try:
@@ -162,6 +163,7 @@ FALLBACK_MODELS = [
 
 _lock = threading.Lock()
 _settings = dict(DEFAULT_SETTINGS)
+_account_settings: dict[str, dict] = {}
 _models_cache = {"at": 0.0, "data": None}
 
 
@@ -356,8 +358,75 @@ def save_settings(data: dict) -> dict:
         return dict(_settings)
 
 
+def load_account_settings() -> dict[str, dict]:
+    """Configurações salvas por conta (modo hospedado com login)."""
+    out: dict[str, dict] = {}
+    try:
+        if ACCOUNT_SETTINGS_FILE.exists():
+            stored = json.loads(ACCOUNT_SETTINGS_FILE.read_text())
+            if isinstance(stored, dict):
+                for account_id, data in stored.items():
+                    if isinstance(data, dict):
+                        out[str(account_id)] = sanitize_settings(data)
+    except Exception:
+        pass
+    return out
+
+
+def settings_for_account(account_id: str) -> dict:
+    """Configurações de uma conta. Sem login (modo local), usa as globais."""
+    if not AUTH_ENABLED:
+        with _lock:
+            return dict(_settings)
+    account_id = str(account_id or "")
+    if not account_id:
+        return sanitize_settings({})
+    with _lock:
+        data = _account_settings.get(account_id)
+        return dict(data) if data else sanitize_settings({})
+
+
+def save_settings_for_account(account_id: str, data: dict) -> dict:
+    """Salva as configurações de uma conta (globais apenas no modo local)."""
+    if not AUTH_ENABLED:
+        return save_settings(data)
+    account_id = str(account_id or "")
+    if not account_id:
+        raise RuntimeError("sem conta")
+    saved = sanitize_settings(data)
+    with _lock:
+        _account_settings[account_id] = saved
+        try:
+            ACCOUNT_SETTINGS_FILE.write_text(
+                json.dumps(_account_settings, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+    return dict(saved)
+
+
+def current_account_settings() -> dict:
+    """Configurações da conta logada. Ninguém vê as preferências de outra."""
+    try:
+        account_id = str(session.get("nexus_account_id") or "")
+    except RuntimeError:
+        account_id = ""
+    return settings_for_account(account_id)
+
+
+def save_current_settings(data: dict) -> dict:
+    """Salva as configurações da conta logada."""
+    try:
+        account_id = str(session.get("nexus_account_id") or "")
+    except RuntimeError:
+        account_id = ""
+    return save_settings_for_account(account_id, data)
+
+
 ensure_hosted_workdir()
 _settings = load_settings()
+_account_settings = load_account_settings()
 
 app = Flask(__name__, static_folder="web", static_url_path="")
 app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
@@ -617,13 +686,17 @@ class DeviceBridge:
 
     def detach(self, ws) -> None:
         with self._lock:
+            removed = set()
             for acc, conn in list(self._conns.items()):
                 if conn is ws:
+                    removed.add(acc)
                     self._conns.pop(acc, None)
                     self._info.pop(acc, None)
                     self._since.pop(acc, None)
-            pending = list(self._pending.values())
-            self._pending.clear()
+            pending = [box for box in self._pending.values() if box.get("account_id") in removed]
+            for job_id, box in list(self._pending.items()):
+                if box.get("account_id") in removed:
+                    self._pending.pop(job_id, None)
         for box in pending:
             box["error"] = "O celular desconectou."
             box["event"].set()
@@ -633,11 +706,18 @@ class DeviceBridge:
             ws = self._conns.pop(account_id, None)
             self._info.pop(account_id, None)
             self._since.pop(account_id, None)
+            pending = [box for box in self._pending.values() if box.get("account_id") == account_id]
+            for job_id, box in list(self._pending.items()):
+                if box.get("account_id") == account_id:
+                    self._pending.pop(job_id, None)
         if ws is not None:
             try:
                 ws.close()
             except Exception:
                 pass
+        for box in pending:
+            box["error"] = "O celular foi desconectado."
+            box["event"].set()
 
     def set_info(self, ws, msg: dict) -> None:
         with self._lock:
@@ -650,13 +730,16 @@ class DeviceBridge:
                     }
                     break
 
-    def handle(self, msg: dict) -> None:
+    def handle(self, ws, msg: dict) -> None:
         job_id = msg.get("id")
         with self._lock:
-            box = self._pending.pop(job_id, None)
-        if box is not None:
-            box["result"] = msg
-            box["event"].set()
+            accounts = {acc for acc, conn in self._conns.items() if conn is ws}
+            box = self._pending.get(job_id)
+            if box is None or box.get("account_id") not in accounts:
+                return
+            self._pending.pop(job_id, None)
+        box["result"] = msg
+        box["event"].set()
 
     def call(self, account_id: str, tool: str, args: dict, timeout: int = DEVICE_TIMEOUT) -> str:
         with self._lock:
@@ -664,7 +747,12 @@ class DeviceBridge:
             if ws is None:
                 return "erro: o celular não está conectado. Abra a ponte no Termux."
             job_id = secrets.token_hex(8)
-            box = {"event": threading.Event(), "result": None, "error": None}
+            box = {
+                "event": threading.Event(),
+                "result": None,
+                "error": None,
+                "account_id": account_id,
+            }
             self._pending[job_id] = box
         payload = {"id": job_id, "tool": tool, **args}
         try:
@@ -1253,7 +1341,7 @@ if sock is not None:
                 elif kind == "pong":
                     continue
                 elif msg.get("id"):
-                    device_bridge.handle(msg)
+                    device_bridge.handle(ws, msg)
         except Exception:
             pass
         finally:
@@ -1261,8 +1349,7 @@ if sock is not None:
 
 @app.get("/api/config")
 def config():
-    with _lock:
-        data = settings_for_request(_settings)
+    data = settings_for_request(current_account_settings())
     key = current_api_key()
     return jsonify({
         "model": data["model"],
@@ -1286,8 +1373,7 @@ def config():
 
 @app.get("/api/settings")
 def get_settings():
-    with _lock:
-        data = dict(_settings)
+    data = current_account_settings()
     data["capabilities"] = detect_capabilities()
     return jsonify(data)
 
@@ -1302,7 +1388,10 @@ def post_settings():
     data = request.get_json(silent=True) or {}
     if not isinstance(data, dict):
         return jsonify({"error": "JSON inválido"}), 400
-    saved = save_settings(data)
+    try:
+        saved = save_current_settings(data)
+    except RuntimeError:
+        return jsonify({"error": "Entre na sua conta para salvar as configurações."}), 401
     return jsonify({"ok": True, "settings": saved})
 
 
@@ -1368,8 +1457,7 @@ def test_model():
     data = request.get_json(silent=True) or {}
     model = (data.get("model") or "").strip()
     if not model:
-        with _lock:
-            model = _settings["model"]
+        model = current_account_settings()["model"]
 
     started = time.time()
     try:
@@ -1836,8 +1924,7 @@ def chat_stream():
     if not user_message and not images and not texts:
         return jsonify({"error": "Mensagem vazia"}), 400
 
-    with _lock:
-        settings = settings_for_request(_settings)
+    settings = settings_for_request(current_account_settings())
 
     messages = [{"role": "system", "content": build_system_prompt(settings)}]
     for m in history[-20:]:
@@ -1890,8 +1977,7 @@ def chat():
     if not user_message and not images and not texts:
         return jsonify({"error": "Mensagem vazia"}), 400
 
-    with _lock:
-        settings = settings_for_request(_settings)
+    settings = settings_for_request(current_account_settings())
 
     messages = [{"role": "system", "content": build_system_prompt(settings)}]
     for m in history[-20:]:

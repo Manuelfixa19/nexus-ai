@@ -1,5 +1,6 @@
 .env
 settings.json
+settings-accounts.json
 workspace/
 __pycache__/
 *.pyc
