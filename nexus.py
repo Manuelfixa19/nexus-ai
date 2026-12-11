@@ -27,12 +27,15 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import http.cookiejar
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -233,13 +236,26 @@ def read_saved_account() -> dict:
     return data
 
 
+def shared_storage() -> Path | None:
+    """Pasta que aparece no gerenciador de arquivos do Android."""
+    for raw in ("/sdcard", "/storage/emulated/0"):
+        path = Path(raw)
+        try:
+            if path.is_dir() and os.access(path, os.R_OK | os.W_OK):
+                return path
+        except OSError:
+            pass
+    return None
+
+
 def write_bridge_env(token: str, url: str) -> None:
+    root = shared_storage() or Path.home()
     BRIDGE_ENV.write_text(
         "\n".join([
             "# NEXUS — ponte do celular. Mantenha este arquivo privado.",
             f"NEXUS_DEVICE_TOKEN={token}",
             f"NEXUS_BRIDGE_URL={url}",
-            f"NEXUS_BRIDGE_ROOTS={Path.home()}",
+            f"NEXUS_BRIDGE_ROOTS={root}",
             "",
         ]),
         encoding="utf-8",
@@ -286,16 +302,100 @@ def fetch_device_token(site: str, code: str):
 
 
 def ensure_bridge_file() -> bool:
-    if BRIDGE_FILE.exists():
-        return True
+    """Baixa/atualiza a ponte. Se a rede falhar, usa a versão já salva."""
     TOOL_DIR.mkdir(parents=True, exist_ok=True)
-    print("Baixando a ponte do celular…")
+    print("Atualizando a ponte do celular…")
+    tmp = BRIDGE_FILE.with_suffix(".py.tmp")
     try:
-        urllib.request.urlretrieve(PONTE_SCRIPT_URL, BRIDGE_FILE)
-        return BRIDGE_FILE.exists()
+        urllib.request.urlretrieve(PONTE_SCRIPT_URL, tmp)
+        tmp.replace(BRIDGE_FILE)
+        return True
     except Exception as e:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        if BRIDGE_FILE.exists():
+            print(f"Não consegui atualizar agora ({e}); usando a versão salva.")
+            return True
         print(f"Não consegui baixar a ponte: {e}")
         return False
+
+
+def stop_old_bridges() -> None:
+    """Encerra pontes antigas para não ficarem duas ao mesmo tempo."""
+    current = os.getpid()
+    try:
+        my_uid = os.getuid()
+    except AttributeError:
+        my_uid = None
+    killed: list[int] = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == current:
+            continue
+        try:
+            if my_uid is not None and entry.stat().st_uid != my_uid:
+                continue
+            raw = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue
+        cmd = raw.replace(b"\0", b" ").decode("utf-8", "replace")
+        if "ponte_termux.py" not in cmd:
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+            killed.append(pid)
+        except OSError:
+            pass
+    if not killed:
+        return
+    print("Parando ponte antiga:", ", ".join(str(p) for p in killed))
+    time.sleep(1.5)
+    for pid in killed:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            continue
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def fetch_device_status(site: str, code: str):
+    """Entra na conta e devolve o status real da ponte no site."""
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+    def call(path: str, data=None):
+        body = json.dumps(data).encode("utf-8") if data is not None else None
+        req = urllib.request.Request(
+            site.rstrip("/") + path,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST" if data is not None else "GET",
+        )
+        try:
+            with opener.open(req, timeout=30) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8", "replace") or "{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read().decode("utf-8", "replace") or "{}")
+            except Exception:
+                return e.code, {}
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            return 0, {}
+
+    status, body = call("/api/auth/login", {"code": code})
+    if status != 200:
+        return None, body.get("error") or f"login respondeu {status}"
+    status, body = call("/api/device/status")
+    if status != 200:
+        return None, body.get("error") or f"status respondeu {status}"
+    return body, None
 
 
 def ensure_bridge_deps() -> bool:
@@ -344,12 +444,26 @@ def cmd_status(site: str) -> int:
     else:
         print("Ponte do celular: ainda não configurada (rode `nexus --celular`)")
 
-    storage = Path("/sdcard")
-    try:
-        ok = storage.is_dir() and os.access(storage, os.R_OK)
-    except OSError:
-        ok = False
-    print("Armazenamento (/sdcard):", "liberado" if ok else "sem permissão (rode `nexus --armazenamento`)")
+    storage = shared_storage()
+    if storage is not None:
+        print(f"Pasta base: {storage}")
+        print(f"Downloads:  {storage / 'Download'}")
+    else:
+        print("Armazenamento (/sdcard): sem permissão (rode `nexus --armazenamento`)")
+
+    if account["password"]:
+        status, error = fetch_device_status(site, account["password"])
+        if status is not None:
+            print("Ponte conectada no site:", "sim" if status.get("connected") else "não")
+            print("Modo no site:", status.get("mode") or "?")
+            info = status.get("info") or {}
+            if info.get("home"):
+                print("Pasta base informada pela ponte:", info["home"])
+            storage_info = status.get("storage") or {}
+            if storage_info:
+                print("Armazenamento visto pela ponte:", storage_info.get("path") or "?")
+        else:
+            print("Ponte no site: não consegui verificar:", error)
 
     try:
         import websocket  # type: ignore  # noqa: F401
@@ -373,13 +487,17 @@ def cmd_storage() -> int:
     else:
         print("Este ambiente não é o Termux. Rode este comando no Termux: termux-setup-storage")
 
-    storage = Path("/sdcard")
-    try:
-        ok = storage.is_dir() and os.access(storage, os.R_OK)
-    except OSError:
-        ok = False
+    storage = shared_storage()
+    ok = storage is not None
     if ok:
-        print("\n✓ /sdcard liberado. O site já pode ler seus arquivos com a ponte ligada.")
+        print(f"\n✓ /sdcard liberado. Pasta base: {storage}")
+        print(f"  Downloads: {storage / 'Download'}")
+        env = read_bridge_env()
+        token = env.get("NEXUS_DEVICE_TOKEN", "")
+        if token:
+            url = env.get("NEXUS_BRIDGE_URL", "") or DEFAULT_SITE.replace("https://", "wss://") + "/device"
+            write_bridge_env(token, url)
+            print("  Configuração da ponte atualizada para essa pasta.")
     else:
         print("\n? Ainda sem acesso. Rode `termux-setup-storage` no Termux e aceite a permissão.")
     return 0
@@ -434,13 +552,22 @@ def cmd_celular(site: str, force: bool = False) -> int:
             return 1
         write_bridge_env(token, url)
         print("Token salvo em", BRIDGE_ENV)
+    else:
+        # Atualiza a pasta base mesmo quando o token já existia.
+        write_bridge_env(token, url)
 
     if not ensure_bridge_file():
         return 1
     if not ensure_bridge_deps():
         return 1
-    if not (Path("/sdcard").is_dir() and os.access("/sdcard", os.R_OK)):
+    storage = shared_storage()
+    if storage is None:
         print("\nAviso: /sdcard ainda sem permissão. Rode `nexus --armazenamento`.")
+        print("Sem isso, a ponte usa a home do Termux e as pastas não aparecem no celular.")
+    else:
+        print(f"\nPasta base: {storage}")
+        print(f"Downloads:  {storage / 'Download'}")
+    stop_old_bridges()
     print("\nLigando a ponte. Deixe esta janela aberta; o site mostra o celular conectado.")
     print("Para desligar, aperte Ctrl+C.\n")
     try:

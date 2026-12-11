@@ -44,6 +44,7 @@ from agent_tools import (  # noqa: E402
     READ_TOOLS,
     TOOL_RULES,
     TOOL_SPECS,
+    WRITE_TOOLS,
     agent_loop,
     extract_tool,
     normalize,
@@ -873,6 +874,13 @@ def execute_agent_tool(call: dict, settings: dict) -> str:
             timeout = DEVICE_TIMEOUT if tool == "shell" else 90
             return device_bridge.call(account_id, tool, args, timeout=timeout)
         return "erro: o acesso ao celular está em modo somente leitura."
+    if HOSTED and tool in WRITE_TOOLS:
+        return (
+            "erro: o celular não está conectado, então nada foi criado ou alterado. "
+            "No site hospedado, arquivos só são gravados no aparelho enquanto a ponte do "
+            "Termux estiver ligada. Rode `nexus --celular` no celular e peça de novo. "
+            "Se a ponte já estiver aberta, confira Configurações → Aparelho."
+        )
     return run_tool(
         call,
         base_dir=effective_workdir(settings),
@@ -1219,6 +1227,10 @@ if sock is not None:
             return None
         device_bridge.attach(ws, account_id)
         try:
+            ws.send(json.dumps({"type": "ready", "account": account_id}))
+        except Exception:
+            pass
+        try:
             while True:
                 raw = ws.receive()
                 if raw is None:
@@ -1409,14 +1421,19 @@ def test_model():
 
 def build_system_prompt(settings: dict) -> str:
     prompt = settings["system_prompt"]
+    on_phone = device_active()
     if settings["tools"] != "off":
-        if device_active():
+        if on_phone:
             info = device_bridge.status(device_account_id()).get("info") or {}
             base = info.get("home") or "/sdcard"
+            storage = info.get("storage") or {}
+            download = storage.get("download") or "/sdcard/Download"
             prompt += (
                 "\n\nVocê está conectado ao CELULAR do usuário por uma ponte. "
                 "As ferramentas de arquivo e shell rodam no Android/Termux, não no servidor.\n"
                 f"Pasta base no celular: {base}\n"
+                "Armazenamento que aparece no gerenciador de arquivos: /sdcard\n"
+                f"Pasta de downloads do Android: {download}\n"
                 "Caminhos úteis: /sdcard, /storage/emulated/0 e a home do Termux.\n"
             )
             roots = info.get("roots") or []
@@ -1458,6 +1475,26 @@ def build_system_prompt(settings: dict) -> str:
             "```tool\n{\"tool\":\"ls\",\"path\":\".\"}\n```\n\n"
             "Ferramentas disponíveis:\n" + TOOL_SPECS + "\n\n" + TOOL_RULES
         )
+        if on_phone:
+            prompt += (
+                "\n\nREGRAS DO CELULAR (têm prioridade sobre as regras gerais):\n"
+                "- Para pastas ou arquivos que o usuário deve ver no celular, use SEMPRE caminho "
+                "absoluto dentro de /sdcard (ex.: /sdcard/Download/MinhaPasta). "
+                "NÃO use caminho relativo para arquivos do usuário.\n"
+                "- Se o usuário não disser onde salvar, use /sdcard/Download.\n"
+                "- Caminhos relativos caem na pasta base do Termux e podem não aparecer no "
+                "gerenciador de arquivos; evite-os para arquivos do usuário.\n"
+                "- Só diga que criou/alterou algo depois de ver 'ok:' na saída da ferramenta. "
+                "Informe o caminho absoluto real que apareceu na saída.\n"
+                "- Se a ferramenta devolver 'erro:', mostre o erro e não invente que deu certo.\n"
+            )
+        else:
+            prompt += (
+                "\n\nATENÇÃO: você está no SERVIDOR, não no celular do usuário. "
+                "Se o pedido for para criar, alterar ou apagar algo no armazenamento do celular, "
+                "avise que a ponte do Termux está desconectada e peça para rodar `nexus --celular`. "
+                "Não crie no servidor e não diga que criou no celular.\n"
+            )
     return prompt
 
 

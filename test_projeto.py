@@ -126,6 +126,46 @@ def test_tools():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_bridge_storage():
+    """A ponte deve usar /sdcard (não a home do Termux) como pasta base."""
+    sys.path.insert(0, str(ROOT))
+    import ponte_termux as pt
+
+    tmp = Path(tempfile.mkdtemp(prefix="nexus_sdcard_"))
+    (tmp / "Download").mkdir()
+    try:
+        old_shared = pt.shared_storage
+        pt.shared_storage = lambda: tmp
+        try:
+            state = pt.storage_state()
+            assert state["path"] == str(tmp), state
+            assert state["download"] == str(tmp / "Download"), state
+            assert state["downloads"] is True and state["ok"] is True, state
+
+            payload = pt.hello_payload(tmp)
+            assert payload["home"] == str(tmp), payload
+            assert str(tmp) in payload["roots"], payload
+        finally:
+            pt.shared_storage = old_shared
+
+        import nexus
+        env_file = tmp / ".nexus-ponte.env"
+        old_env = nexus.BRIDGE_ENV
+        old_shared = nexus.shared_storage
+        nexus.BRIDGE_ENV = env_file
+        nexus.shared_storage = lambda: tmp
+        try:
+            nexus.write_bridge_env("nd_teste", "wss://exemplo/device")
+        finally:
+            nexus.BRIDGE_ENV = old_env
+            nexus.shared_storage = old_shared
+        text = env_file.read_text(encoding="utf-8")
+        assert f"NEXUS_BRIDGE_ROOTS={tmp}" in text, text
+        assert "NEXUS_DEVICE_TOKEN=nd_teste" in text, text
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_html():
     html = (ROOT / "web" / "index.html").read_text()
     for needle in [
@@ -413,6 +453,7 @@ def main():
     check("compilação Python", test_compile)
     check("parser de ferramentas", test_extract)
     check("ferramentas (write/read/edit/grep/find/cp/mv/rm)", test_tools)
+    check("pasta base do celular (/sdcard)", test_bridge_storage)
     check("interface (HTML/JS)", test_html)
     check("ponte do celular (token + confirmação)", test_device_bridge)
     check("servidor + API + agente", test_server)

@@ -39,8 +39,8 @@ CACHE_FILE = CACHE_DIR / "agent_tools.py"
 AGENT_TOOLS_URL = (
     "https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/agent_tools.py"
 )
-HEARTBEAT = 20            # segundos entre pings
-RECV_TIMEOUT = 25         # timeout do recv (dispara o ping)
+HEARTBEAT = 10            # segundos entre pings
+RECV_TIMEOUT = 5          # timeout do recv (dispara o ping)
 MAX_JOBS = 4              # ferramentas simultâneas
 PRINT_LOCK = threading.Lock()
 SEND_LOCK = threading.Lock()
@@ -98,8 +98,21 @@ def roots_for(base: Path) -> list[str]:
     return roots
 
 
+def shared_storage() -> Path | None:
+    """Pasta compartilhada que aparece no gerenciador de arquivos do Android."""
+    for raw in ("/sdcard", "/storage/emulated/0"):
+        path = Path(raw)
+        try:
+            if path.is_dir() and os.access(path, os.R_OK | os.W_OK):
+                return path
+        except OSError:
+            pass
+    return None
+
+
 def storage_state() -> dict:
-    path = Path("/sdcard") if Path("/sdcard").exists() else Path("/storage/emulated/0")
+    shared = shared_storage()
+    path = shared or Path("/sdcard")
     try:
         ok = path.is_dir() and os.access(path, os.R_OK)
     except OSError:
@@ -108,6 +121,7 @@ def storage_state() -> dict:
         "path": str(path),
         "ok": ok,
         "downloads": (path / "Download").is_dir(),
+        "download": str(path / "Download"),
     }
 
 
@@ -203,13 +217,10 @@ def connect_loop(url: str, token: str, base: Path, agent) -> None:
             ws.settimeout(RECV_TIMEOUT)
             send(ws, hello_payload(base))
             storage = storage_state()
-            log("conectado. O site já pode usar este celular.")
-            if storage["ok"]:
-                log(f"armazenamento: liberado ({storage['path']})")
-            else:
-                log("armazenamento: PENDENTE — rode `termux-setup-storage` e aceite no Android.")
+            log("ligado ao site. aguardando confirmação...")
             delay = 3
             last_ping = time.time()
+            ready = False
             while True:
                 try:
                     raw = ws.recv()
@@ -228,12 +239,40 @@ def connect_loop(url: str, token: str, base: Path, agent) -> None:
                 except Exception:
                     continue
                 kind = msg.get("type")
+                if kind == "ready":
+                    ready = True
+                    log("conectado. O site já pode usar este celular.")
+                    log(f"pasta base: {base}")
+                    if storage["ok"]:
+                        log(f"armazenamento: liberado ({storage['path']})")
+                        log(f"downloads: {storage['download']}")
+                    else:
+                        log("armazenamento: PENDENTE — rode `nexus --armazenamento` e aceite no Android.")
+                    continue
+                if kind == "error":
+                    err = str(msg.get("error") or "erro do site")
+                    log(f"o site recusou a ponte: {err}")
+                    if "token" in err.lower():
+                        fresh = load_env()
+                        new_token = fresh.get("NEXUS_DEVICE_TOKEN", "")
+                        new_url = fresh.get("NEXUS_BRIDGE_URL", "")
+                        if new_token and new_token != token:
+                            token = new_token
+                            if new_url:
+                                url = new_url
+                            log("token novo encontrado; reconectando com ele...")
+                        else:
+                            log("token inválido. Rode: nexus --celular --novo")
+                    raise ConnectionError(err)
                 if kind in {"pong", "hello"}:
                     continue
                 if kind == "ping":
                     send(ws, {"type": "pong"})
                     continue
                 if not msg.get("id"):
+                    continue
+                if not ready:
+                    send(ws, {"id": msg["id"], "ok": False, "error": "ponte ainda não confirmada"})
                     continue
                 if sum(t.is_alive() for t in jobs) >= MAX_JOBS:
                     send(ws, {"id": msg["id"], "ok": False, "error": "ponte ocupada, tente de novo"})
@@ -269,15 +308,24 @@ def main() -> int:
     parser.add_argument("--token", default=env.get("NEXUS_DEVICE_TOKEN") or "")
     parser.add_argument(
         "--root",
-        default=(env.get("NEXUS_BRIDGE_ROOTS", "").split(",")[0].strip() or str(Path.home())),
-        help="pasta base para caminhos relativos (padrão: home do Termux)",
+        default=None,
+        help="pasta base para caminhos relativos (padrão: /sdcard)",
     )
     parser.add_argument("--check", action="store_true", help="testa as ferramentas localmente")
     args = parser.parse_args()
 
-    base = Path(args.root).expanduser()
-    if not base.is_absolute() or not base.is_dir():
+    storage = shared_storage()
+    env_root = env.get("NEXUS_BRIDGE_ROOTS", "").split(",")[0].strip()
+    if args.root:
+        base = Path(args.root).expanduser()
+    elif env_root and env_root != str(Path.home()):
+        base = Path(env_root).expanduser()
+    elif storage is not None:
+        base = storage
+    else:
         base = Path.home()
+    if not base.is_absolute() or not base.is_dir():
+        base = storage or Path.home()
 
     agent = load_agent_tools()
 
@@ -285,13 +333,14 @@ def main() -> int:
         return check(agent, base)
     if not args.token:
         log("token ausente. Crie ~/.nexus-ponte.env com NEXUS_DEVICE_TOKEN=...")
-        log("ou passe --token. Pegue o token no painel do site (Configurações → Celular).")
+        log("ou passe --token. Pegue o token no painel do site (Configurações → Aparelho).")
         return 2
     if not args.url.startswith(("ws://", "wss://")):
         log("URL inválida: use ws:// ou wss://")
         return 2
 
-    log("Ponte NEXUS iniciada. Deixe esta janela aberta.")
+    log(f"Ponte NEXUS iniciada. Pasta base: {base}")
+    log("Pastas e arquivos sem caminho absoluto vão para essa pasta.")
     connect_loop(args.url, args.token, base, agent)
     return 0
 
