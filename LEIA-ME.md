@@ -195,8 +195,12 @@ Fluxo:
    - **Leitura** (padrão): lista e lê arquivos, bateria, Wi-Fi, clipboard;
    - **Completo**: também escreve e executa — e **cada comando pede sua
      confirmação** no site antes de rodar.
-4. Fechou o Termux? A ponte cai, o topo volta a mostrar `site` e a IA usa só o
-   servidor — nada trava no meio da conversa.
+4. A pasta base padrão da ponte é `/sdcard`. Se você não disser onde salvar,
+   peça para usar `/sdcard/Download` — é onde o gerenciador de arquivos mostra
+   os arquivos. Pastas relativas caem no `/sdcard`, não na home do Termux.
+5. Fechou o Termux? A ponte cai, o topo volta a mostrar `site`. As leituras
+   continuam no servidor, mas para criar ou alterar arquivos no celular a
+   ponte precisa estar ligada; o site avisa em vez de dizer que criou.
 
 Se precisar renovar o token: `nexus --celular --novo`.
 Para ver o estado: `nexus --status`. Para lembrar a senha: `nexus --entrar`.

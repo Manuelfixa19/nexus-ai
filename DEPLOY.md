@@ -161,8 +161,12 @@ No site, **Configurações → Aparelho** mostra o status e permite:
 No modo **Completo**, as ferramentas (`ls`, `read`, `write`, `edit`, `shell`,
 `grep`, `find`, `cp`, `mv`, `rm`) rodam no Android/Termux, em `/sdcard` e na
 home — e **cada comando que não é só leitura pede confirmação no site** antes
-de rodar. No modo **Leitura**, só consultas. Se a ponte cair, o topo mostra
-`site` e as ferramentas voltam ao sandbox do servidor (sem travar a conversa).
+de rodar. No modo **Leitura**, só consultas. A pasta base padrão é o `/sdcard`;
+quando o pedido não indica caminho, use `/sdcard/Download`, que aparece no
+gerenciador de arquivos do celular.
+
+Se a ponte cair, o topo mostra `site`, as leituras continuam no servidor e o
+site **avisa** que não pode gravar no celular (em vez de fingir que criou).
 
 Variáveis:
 

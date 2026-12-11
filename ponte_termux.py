@@ -271,9 +271,6 @@ def connect_loop(url: str, token: str, base: Path, agent) -> None:
                     continue
                 if not msg.get("id"):
                     continue
-                if not ready:
-                    send(ws, {"id": msg["id"], "ok": False, "error": "ponte ainda não confirmada"})
-                    continue
                 if sum(t.is_alive() for t in jobs) >= MAX_JOBS:
                     send(ws, {"id": msg["id"], "ok": False, "error": "ponte ocupada, tente de novo"})
                     continue
