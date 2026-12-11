@@ -195,9 +195,8 @@ Fluxo:
    - **Completo** (padrão): cria, altera e executa — e **cada comando pede sua
      confirmação** no site antes de rodar;
    - **Leitura**: só lista e lê arquivos, bateria, Wi-Fi e clipboard.
-4. A pasta base padrão da ponte é `/sdcard`. Se você não disser onde salvar,
-   peça para usar `/sdcard/Download` — é onde o gerenciador de arquivos mostra
-   os arquivos. Pastas relativas caem no `/sdcard`, não na home do Termux.
+4. A pasta da IA é `/sdcard/NEXUS`. Tudo o que você pedir para criar é salvo
+   aí dentro; se pedir uma pasta, ela é criada dentro de `/sdcard/NEXUS`.
 5. Fechou o Termux? A ponte cai, o topo volta a mostrar `site`. As leituras
    continuam no servidor, mas para criar ou alterar arquivos no celular a
    ponte precisa estar ligada; o site avisa em vez de dizer que criou.

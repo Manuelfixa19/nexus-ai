@@ -127,7 +127,7 @@ def test_tools():
 
 
 def test_bridge_storage():
-    """A ponte deve usar /sdcard (não a home do Termux) como pasta base."""
+    """A ponte deve salvar em /sdcard/NEXUS (não na home do Termux nem em Download)."""
     sys.path.insert(0, str(ROOT))
     import ponte_termux as pt
 
@@ -137,14 +137,18 @@ def test_bridge_storage():
         old_shared = pt.shared_storage
         pt.shared_storage = lambda: tmp
         try:
+            folder = pt.default_base()
+            assert folder == tmp / "NEXUS" and folder.is_dir(), folder
+
             state = pt.storage_state()
             assert state["path"] == str(tmp), state
+            assert state["folder"] == str(folder), state
             assert state["download"] == str(tmp / "Download"), state
             assert state["downloads"] is True and state["ok"] is True, state
 
-            payload = pt.hello_payload(tmp)
-            assert payload["home"] == str(tmp), payload
-            assert str(tmp) in payload["roots"], payload
+            payload = pt.hello_payload(folder)
+            assert payload["home"] == str(folder), payload
+            assert str(folder) in payload["roots"], payload
         finally:
             pt.shared_storage = old_shared
 
@@ -160,10 +164,52 @@ def test_bridge_storage():
             nexus.BRIDGE_ENV = old_env
             nexus.shared_storage = old_shared
         text = env_file.read_text(encoding="utf-8")
-        assert f"NEXUS_BRIDGE_ROOTS={tmp}" in text, text
+        assert f"NEXUS_BRIDGE_ROOTS={tmp / 'NEXUS'}" in text, text
         assert "NEXUS_DEVICE_TOKEN=nd_teste" in text, text
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_stream_tool():
+    """Ferramenta depois de uma frase ainda precisa ser executada (e escondida)."""
+    sys.path.insert(0, str(ROOT))
+    import web.server as srv
+
+    class FakeResponse:
+        def close(self):
+            pass
+
+    responses = [
+        ['Vou criar a pasta agora.\n```tool\n{"tool":"mkdir","path":"/sdcard/NEXUS/Prova"}\n```'],
+        ["Pronto, criei a pasta em /sdcard/NEXUS/Prova."],
+    ]
+    old_open = srv._open_stream
+    old_iter = srv._iter_model_stream
+    old_exec = srv.execute_agent_tool
+    srv._open_stream = lambda *a, **k: FakeResponse()
+
+    def fake_iter(_response, _state):
+        return iter(responses.pop(0))
+
+    srv._iter_model_stream = fake_iter
+    executed = []
+    srv.execute_agent_tool = lambda tool, _settings: executed.append(tool) or "ok: pasta criada"
+    try:
+        messages = [{"role": "user", "content": "crie uma pasta"}]
+        settings = {"tools": "full", "model": "fake", "max_tokens": 100, "temperature": 0}
+        events = list(srv.stream_chat(messages, settings, "fake", "key"))
+    finally:
+        srv._open_stream = old_open
+        srv._iter_model_stream = old_iter
+        srv.execute_agent_tool = old_exec
+
+    steps = [e.get("step") for e in events if e.get("type") == "step"]
+    assert executed and executed[0]["tool"] == "mkdir", executed
+    assert steps and steps[0]["tool"] == "mkdir", steps
+    deltas = "".join(e.get("text", "") for e in events if e.get("type") == "delta")
+    assert "```tool" not in deltas, deltas
+    assert "Vou criar" in deltas, deltas
+    assert any(e.get("type") == "done" for e in events), events[-3:]
 
 
 def test_html():
@@ -454,6 +500,7 @@ def main():
     check("parser de ferramentas", test_extract)
     check("ferramentas (write/read/edit/grep/find/cp/mv/rm)", test_tools)
     check("pasta base do celular (/sdcard)", test_bridge_storage)
+    check("ferramenta depois de texto (streaming)", test_stream_tool)
     check("interface (HTML/JS)", test_html)
     check("ponte do celular (token + confirmação)", test_device_bridge)
     check("servidor + API + agente", test_server)

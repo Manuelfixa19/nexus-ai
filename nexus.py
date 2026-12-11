@@ -49,6 +49,7 @@ RAW_BASE = "https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main"
 TOOL_DIR = Path(os.getenv("NEXUS_TOOL_DIR") or (Path.home() / ".nexus"))
 BRIDGE_FILE = TOOL_DIR / "ponte_termux.py"
 BRIDGE_ENV = Path.home() / ".nexus-ponte.env"
+APP_FOLDER = "NEXUS"
 PONTE_SCRIPT_URL = RAW_BASE + "/ponte_termux.py"
 
 
@@ -248,8 +249,21 @@ def shared_storage() -> Path | None:
     return None
 
 
+def nexus_folder() -> Path | None:
+    """Pasta única onde a IA salva tudo o que o usuário pedir."""
+    shared = shared_storage()
+    if shared is None:
+        return None
+    folder = shared / APP_FOLDER
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return folder
+
+
 def write_bridge_env(token: str, url: str) -> None:
-    root = shared_storage() or Path.home()
+    root = nexus_folder() or shared_storage() or Path.home()
     BRIDGE_ENV.write_text(
         "\n".join([
             "# NEXUS — ponte do celular. Mantenha este arquivo privado.",
@@ -444,10 +458,10 @@ def cmd_status(site: str) -> int:
     else:
         print("Ponte do celular: ainda não configurada (rode `nexus --celular`)")
 
-    storage = shared_storage()
-    if storage is not None:
-        print(f"Pasta base: {storage}")
-        print(f"Downloads:  {storage / 'Download'}")
+    folder = nexus_folder()
+    if folder is not None:
+        print(f"Pasta da IA: {folder}")
+        print(f"Downloads:  {folder.parent / 'Download'}")
     else:
         print("Armazenamento (/sdcard): sem permissão (rode `nexus --armazenamento`)")
 
@@ -487,11 +501,10 @@ def cmd_storage() -> int:
     else:
         print("Este ambiente não é o Termux. Rode este comando no Termux: termux-setup-storage")
 
-    storage = shared_storage()
-    ok = storage is not None
+    folder = nexus_folder()
+    ok = folder is not None
     if ok:
-        print(f"\n✓ /sdcard liberado. Pasta base: {storage}")
-        print(f"  Downloads: {storage / 'Download'}")
+        print(f"\n✓ /sdcard liberado. Pasta da IA: {folder}")
         env = read_bridge_env()
         token = env.get("NEXUS_DEVICE_TOKEN", "")
         if token:
@@ -560,13 +573,13 @@ def cmd_celular(site: str, force: bool = False) -> int:
         return 1
     if not ensure_bridge_deps():
         return 1
-    storage = shared_storage()
-    if storage is None:
+    folder = nexus_folder()
+    if folder is None:
         print("\nAviso: /sdcard ainda sem permissão. Rode `nexus --armazenamento`.")
         print("Sem isso, a ponte usa a home do Termux e as pastas não aparecem no celular.")
     else:
-        print(f"\nPasta base: {storage}")
-        print(f"Downloads:  {storage / 'Download'}")
+        print(f"\nPasta da IA: {folder}")
+        print("Tudo o que você pedir para criar será salvo aí dentro.")
     stop_old_bridges()
     print("\nLigando a ponte. Deixe esta janela aberta; o site mostra o celular conectado.")
     print("Para desligar, aperte Ctrl+C.\n")

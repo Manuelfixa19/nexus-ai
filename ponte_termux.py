@@ -39,6 +39,7 @@ CACHE_FILE = CACHE_DIR / "agent_tools.py"
 AGENT_TOOLS_URL = (
     "https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/agent_tools.py"
 )
+APP_FOLDER = "NEXUS"
 HEARTBEAT = 10            # segundos entre pings
 RECV_TIMEOUT = 5          # timeout do recv (dispara o ping)
 MAX_JOBS = 4              # ferramentas simultâneas
@@ -110,9 +111,23 @@ def shared_storage() -> Path | None:
     return None
 
 
+def default_base() -> Path:
+    """Pasta única onde a IA salva tudo o que o usuário pedir."""
+    shared = shared_storage()
+    if shared is None:
+        return Path.home()
+    folder = shared / APP_FOLDER
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return shared
+    return folder
+
+
 def storage_state() -> dict:
     shared = shared_storage()
     path = shared or Path("/sdcard")
+    folder = (shared / APP_FOLDER) if shared is not None else None
     try:
         ok = path.is_dir() and os.access(path, os.R_OK)
     except OSError:
@@ -120,6 +135,7 @@ def storage_state() -> dict:
     return {
         "path": str(path),
         "ok": ok,
+        "folder": str(folder or (path / APP_FOLDER)),
         "downloads": (path / "Download").is_dir(),
         "download": str(path / "Download"),
     }
@@ -306,23 +322,24 @@ def main() -> int:
     parser.add_argument(
         "--root",
         default=None,
-        help="pasta base para caminhos relativos (padrão: /sdcard)",
+        help="pasta onde a IA salva os arquivos (padrão: /sdcard/NEXUS)",
     )
     parser.add_argument("--check", action="store_true", help="testa as ferramentas localmente")
     args = parser.parse_args()
 
-    storage = shared_storage()
+    shared = shared_storage()
     env_root = env.get("NEXUS_BRIDGE_ROOTS", "").split(",")[0].strip()
+    legacy = {str(Path.home()), "/storage/emulated/0"}
+    if shared is not None:
+        legacy.add(str(shared))
     if args.root:
         base = Path(args.root).expanduser()
-    elif env_root and env_root != str(Path.home()):
+    elif env_root and env_root not in legacy:
         base = Path(env_root).expanduser()
-    elif storage is not None:
-        base = storage
     else:
-        base = Path.home()
+        base = default_base()
     if not base.is_absolute() or not base.is_dir():
-        base = storage or Path.home()
+        base = default_base()
 
     agent = load_agent_tools()
 
@@ -336,8 +353,8 @@ def main() -> int:
         log("URL inválida: use ws:// ou wss://")
         return 2
 
-    log(f"Ponte NEXUS iniciada. Pasta base: {base}")
-    log("Pastas e arquivos sem caminho absoluto vão para essa pasta.")
+    log(f"Ponte NEXUS iniciada. Pasta da IA: {base}")
+    log("Tudo o que você pedir para criar será salvo aí dentro.")
     connect_loop(args.url, args.token, base, agent)
     return 0
 

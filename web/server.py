@@ -1428,15 +1428,14 @@ def build_system_prompt(settings: dict) -> str:
     if settings["tools"] != "off":
         if on_phone:
             info = device_bridge.status(device_account_id()).get("info") or {}
-            base = info.get("home") or "/sdcard"
             storage = info.get("storage") or {}
-            download = storage.get("download") or "/sdcard/Download"
+            base = info.get("home") or "/sdcard/NEXUS"
+            output = storage.get("folder") or base
             prompt += (
                 "\n\nVocê está conectado ao CELULAR do usuário por uma ponte. "
                 "As ferramentas de arquivo e shell rodam no Android/Termux, não no servidor.\n"
-                f"Pasta base no celular: {base}\n"
+                f"Pasta da IA (salve TUDO aqui): {output}\n"
                 "Armazenamento que aparece no gerenciador de arquivos: /sdcard\n"
-                f"Pasta de downloads do Android: {download}\n"
                 "Caminhos úteis: /sdcard, /storage/emulated/0 e a home do Termux.\n"
             )
             roots = info.get("roots") or []
@@ -1481,12 +1480,17 @@ def build_system_prompt(settings: dict) -> str:
         if on_phone:
             prompt += (
                 "\n\nREGRAS DO CELULAR (têm prioridade sobre as regras gerais):\n"
-                "- Para pastas ou arquivos que o usuário deve ver no celular, use SEMPRE caminho "
-                "absoluto dentro de /sdcard (ex.: /sdcard/Download/MinhaPasta). "
-                "NÃO use caminho relativo para arquivos do usuário.\n"
-                "- Se o usuário não disser onde salvar, use /sdcard/Download.\n"
-                "- Caminhos relativos caem na pasta base do Termux e podem não aparecer no "
-                "gerenciador de arquivos; evite-os para arquivos do usuário.\n"
+                f"- Salve TUDO o que o usuário pedir para criar dentro de {output}. "
+                "Se ele pedir uma pasta, crie essa pasta dentro dessa pasta principal. "
+                "Se não disser o nome, escolha um nome claro.\n"
+                f"- Use SEMPRE caminho absoluto começando por {output} "
+                f"(ex.: {output}/MinhaPasta/arquivo.txt).\n"
+                "- NÃO salve em /sdcard/Download, na home do Termux nem no servidor. "
+                "Se o usuário pedir para ler um arquivo de outro lugar, leia; mas o que for criado "
+                f"vai para {output}.\n"
+                "- Quando o pedido for criar, salvar, baixar, copiar ou alterar arquivos, você DEVE "
+                "chamar uma ferramenta antes de responder. Nunca diga que criou sem a ferramenta "
+                "ter devolvido 'ok:'.\n"
                 "- Só diga que criou/alterou algo depois de ver 'ok:' na saída da ferramenta. "
                 "Informe o caminho absoluto real que apareceu na saída.\n"
                 "- Se a ferramenta devolver 'erro:', mostre o erro e não invente que deu certo.\n"
@@ -1627,6 +1631,15 @@ def _stream_decision(s: str) -> str:
     return "wait" if len(s) < 1200 else "flush"
 
 
+_TOOL_START = re.compile(r"```tool\b|\{\s*[\"']tool[\"']\s*:", re.IGNORECASE)
+
+
+def _tool_start_index(text: str) -> int:
+    """Posição onde começa uma possível chamada de ferramenta no texto."""
+    match = _TOOL_START.search(text)
+    return match.start() if match else -1
+
+
 def _open_stream(messages, settings, model, key):
     payload = {
         "model": model,
@@ -1703,17 +1716,42 @@ def stream_chat(messages, settings, model, key):
         parts = []
         pending = ""
         started = False
+        in_tool = False
         try:
             for text in _iter_model_stream(response, state):
                 parts.append(text)
+                if in_tool:
+                    continue
                 if started:
-                    yield {"type": "delta", "text": text}
+                    pending += text
+                    idx = _tool_start_index(pending)
+                    if idx >= 0:
+                        if idx:
+                            yield {"type": "delta", "text": pending[:idx]}
+                        in_tool = True
+                        pending = ""
+                        continue
+                    # Guarda um pequeno final para detectar um marcador partido.
+                    keep = 12
+                    if len(pending) > keep:
+                        yield {"type": "delta", "text": pending[:-keep]}
+                        pending = pending[-keep:]
                     continue
                 pending += text
+                if _tool_start_index(pending) >= 0:
+                    # É uma ferramenta: não mostra o JSON na tela.
+                    continue
                 if _stream_decision(pending.lstrip()) == "flush":
                     started = True
                     yield {"type": "delta", "text": pending}
                     pending = ""
+            if pending and not in_tool:
+                idx = _tool_start_index(pending)
+                if idx >= 0:
+                    if idx:
+                        yield {"type": "delta", "text": pending[:idx]}
+                else:
+                    yield {"type": "delta", "text": pending}
         except Exception as e:
             yield {"type": "error", "error": f"Erro ao ler a resposta: {e}"}
             return
@@ -1738,7 +1776,7 @@ def stream_chat(messages, settings, model, key):
             return
 
         tool = extract_tool(full)
-        if tool and not started:
+        if tool:
             name = normalize(tool.get("tool"))
             if device_needs_confirm(tool, settings):
                 account_id = device_account_id()
