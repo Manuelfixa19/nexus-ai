@@ -394,9 +394,10 @@
     .input-shell:focus-within{border-color:var(--accent-line);box-shadow:0 0 0 4px var(--accent-soft),0 0 30px var(--accent-soft)}
     .input-shell textarea{
       flex:1;min-width:0;resize:none;border:0;outline:none;background:transparent;color:var(--text);
-      padding:12px 8px;min-height:24px;max-height:180px;line-height:1.6;font-size:14px;
+      padding:12px 8px;min-height:24px;max-height:180px;line-height:1.6;font-size:15px;
     }
     .input-shell textarea::placeholder{color:var(--muted-2)}
+    .composer-actions{display:flex;align-items:center;gap:10px;flex:0 0 auto;min-width:0}
     .send{
       width:46px;height:46px;border-radius:14px;border:0;flex:0 0 auto;display:grid;place-items:center;
       color:var(--send-text);background:var(--grad-send);box-shadow:var(--glow);transition:var(--ease);
@@ -750,64 +751,153 @@
       .welcome h3{font-size:28px}
       .steps{max-width:88%;margin-left:40px}
     }
+    /* ===================== CELULAR: APP EM TELA CHEIA ===================== */
     @media (max-width:680px){
-      .suggestions{grid-template-columns:1fr}
-      .bubble-wrap{max-width:88%}
+      .app{padding:0;gap:0}
+      .main{border:0;border-radius:0;box-shadow:none;background:var(--surface-2)}
+
+      /* topo confortável, com safe area e botões grandes */
+      .topbar{
+        padding:calc(8px + env(safe-area-inset-top)) 12px 8px;
+        min-height:58px;position:relative;z-index:5;
+        background:linear-gradient(180deg,var(--surface-3),var(--surface-2));
+        backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+      }
+      .mobile-id .logo{width:40px;height:40px}
+      .mobile-id .name{font-size:16px}
+      .top-actions{gap:8px}
+      .icon-btn{width:46px;height:46px;border-radius:14px}
+      .icon-btn svg{width:20px;height:20px}
+
+      /* conversa mais legível */
+      .messages{padding:16px 12px 10px}
+      .row{gap:8px}
+      .bubble-wrap{max-width:92%}
       .avatar{width:32px;height:32px;border-radius:10px}
       .avatar svg{width:16px;height:16px}
+      .meta{font-size:12px;margin-bottom:6px}
+      .bubble{font-size:16px;line-height:1.68;padding:14px 15px;border-radius:18px}
+      .bubble pre{font-size:13px;padding:13px 14px;border-radius:12px}
+      .bubble ul,.bubble ol{margin-left:18px}
+      .mini{font-size:12px;padding:8px 0;gap:5px}
+      .mini svg{width:14px;height:14px}
+      .actions{gap:12px;margin-top:6px}
+      .steps{max-width:100%;margin-left:0}
+      .step{font-size:13px}
+      .step summary{padding:12px 13px}
+      .step .step-name{font-size:12.5px}
+      .step pre{font-size:12.5px;padding:12px 13px}
       .hint{display:none}
-      .welcome{padding-top:18px}
-      .topbar{padding:10px 12px}
-      .top-actions{gap:7px}
-      .icon-btn{width:42px;height:42px}
-      .messages{padding:14px 12px 6px}
-      .jump-bottom{right:14px;bottom:calc(104px + env(safe-area-inset-bottom))}
-      .welcome h3{font-size:25px}
-      .welcome p{font-size:14px;line-height:1.7}
-      .suggestion{min-height:auto;padding:14px}
-      .input-shell{padding:8px;gap:8px;border-radius:18px}
-      .input-shell textarea{font-size:16px;padding:11px 6px}
-      .attach-btn,.send{width:44px;height:44px;border-radius:13px}
+
+      /* tela inicial mais amigável */
+      .welcome{padding:22px 4px 12px;margin-top:0}
+      .welcome-glow{width:72px;height:72px;border-radius:23px;margin-bottom:16px}
+      .welcome-glow svg{width:34px;height:34px}
+      .welcome h3{font-size:29px;line-height:1.15}
+      .welcome p{font-size:15.5px;line-height:1.65;margin-top:12px}
+      .suggestions{grid-template-columns:1fr;gap:10px;margin-top:22px}
+      .suggestion{min-height:60px;padding:15px 16px}
+      .suggestion .t{font-size:15px}
+      .suggestion .k{font-size:10px;margin-bottom:6px}
+      .surprise{font-size:13.5px;padding:12px 18px;margin-top:18px}
+
+      /* compositor: o campo ocupa a largura toda e fica grande */
+      .composer{
+        padding:8px 10px calc(8px + env(safe-area-inset-bottom));
+        background:linear-gradient(180deg,transparent,var(--surface-3) 28%);
+        flex-shrink:0;
+      }
+      .composer-inner{max-width:none}
+      .input-shell{
+        display:grid;grid-template-columns:auto 1fr auto;
+        grid-template-areas:"message message message" "attach . actions";
+        align-items:end;gap:8px;padding:9px;border-radius:22px;
+      }
+      .input-shell textarea{
+        grid-area:message;width:100%;min-height:54px;max-height:150px;
+        font-size:17px;line-height:1.55;padding:12px 11px;
+        background:var(--surface-2);border:1px solid var(--line);border-radius:15px;
+      }
+      .input-shell textarea:focus{
+        border-color:var(--accent-line);
+        box-shadow:0 0 0 3px var(--accent-soft);
+      }
+      #attachBtn{grid-area:attach}
+      .composer-actions{grid-area:actions;display:flex;gap:8px;justify-self:end}
+      .attach-btn,.send,.mic-btn,.voice-btn{width:48px;height:48px;border-radius:15px}
+      .attach-btn svg,.send svg,.mic-btn svg,.voice-btn svg{width:21px;height:21px}
+      .jump-bottom{right:14px;bottom:calc(138px + env(safe-area-inset-bottom));width:46px;height:46px}
+
+      /* gaveta de conversas */
+      .drawer-panel{width:min(340px,92vw);padding:16px;padding-top:calc(16px + env(safe-area-inset-top));padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+      .drawer-head h3{font-size:15px}
+      .drawer-panel .new-chat{font-size:15px;min-height:50px}
+      .drawer-panel .conv-item{min-height:60px}
+      .drawer-panel .conv-title{font-size:14px}
+      .drawer-panel .conv-meta{font-size:11px}
+      .drawer-panel .conv-del{width:44px;opacity:.7}
+      .drawer-foot{font-size:11.5px}
+
       /* evita zoom automático do navegador em campos */
-      .input,select,textarea.input,.search-wrap .input{font-size:16px}
+      .input,select,textarea.input,.search-wrap .input{font-size:16px;padding:13px 14px;border-radius:14px}
+      textarea.input{min-height:118px}
+
       /* configurações: gaveta de baixo */
       .modal{padding:0;align-items:flex-end;background:rgba(0,0,0,.5)}
       .modal.open .dialog{animation:sheetUp .22s cubic-bezier(.2,.8,.3,1)}
       .dialog{width:100%;max-height:94vh;max-height:94dvh;border-radius:20px 20px 0 0;border-bottom:0}
       .sheet-handle{display:block}
       .dialog-head{padding:10px 16px 12px}
-      .dialog-body{padding:14px 16px 8px;gap:20px;overscroll-behavior:contain}
+      .dialog-head h3{font-size:18px}
+      .dialog-body{padding:16px 16px 10px;gap:22px;overscroll-behavior:contain}
       .dialog-foot{padding:12px 16px calc(12px + env(safe-area-inset-bottom));position:sticky;bottom:0;z-index:1;flex-wrap:wrap}
-      .save-state{flex:1 0 100%;margin:0 0 2px;order:-1;font-size:11px}
+      .save-state{flex:1 0 100%;margin:0 0 2px;order:-1;font-size:11.5px}
       .seg{display:grid;grid-template-columns:1fr;gap:8px}
-      .seg button{min-width:0;width:100%;min-height:52px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:left}
-      .seg button small{margin-top:2px}
+      .seg button{min-width:0;width:100%;min-height:58px;padding:12px 14px;font-size:14px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:left}
+      .seg button small{margin-top:2px;font-size:11.5px}
       .theme-card{padding:9px}
-      .field label{font-size:11.5px}
+      .theme-card span{font-size:13px}
+      .field label{font-size:12.5px}
+      .field .desc{font-size:12.5px}
       .test-row{gap:10px}
-      .test-row .btn{min-height:42px}
-      .btn{min-height:44px}
+      .test-row .btn{min-height:44px}
+      .test-result{font-size:13px}
+      .btn{min-height:46px;font-size:15px;padding:13px 18px}
       input[type=range]{height:8px}
       input[type=range]::-webkit-slider-thumb{width:24px;height:24px}
       input[type=range]::-moz-range-thumb{width:24px;height:24px}
+
       /* seletor de modelo: tela cheia */
       .picker{padding:0;align-items:flex-end;background:rgba(0,0,0,.5)}
       .picker.open .picker-sheet{animation:sheetUp .22s cubic-bezier(.2,.8,.3,1)}
       .picker-sheet{width:100%;height:92vh;max-height:92vh;height:92dvh;max-height:92dvh;border-radius:20px 20px 0 0;border-bottom:0}
       .picker-head{padding:10px 16px 12px}
+      .picker-head h3{font-size:17px}
       .picker-tools{padding:10px 16px 12px}
       .picker-list{padding:6px}
-      .model-item{padding:12px 12px;border-radius:12px}
+      .model-item{padding:13px 12px;border-radius:12px;min-height:60px}
       .model-item:active{background:var(--accent-soft)}
-      .mi-name{font-size:13.5px}
-      .mi-price{font-size:11.5px}
+      .mi-name{font-size:15px}
+      .mi-id{font-size:11.5px}
+      .mi-price{font-size:12.5px}
+      .filters button{font-size:13px;padding:9px 14px;min-height:40px}
       .picker-foot{padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+
+      /* login mais confortável no celular */
+      .auth-card{padding:26px 20px 22px}
+      .auth-sub{font-size:15px}
+      .auth-field{font-size:14px;margin-top:20px}
+      .auth-btn{font-size:17px;min-height:54px}
+      .auth-link{font-size:15px;min-height:44px}
     }
     @media (max-width:380px){
       .mobile-id .name{display:none}
-      .icon-btn{width:40px;height:40px}
+      .icon-btn{width:44px;height:44px}
       .top-actions{gap:6px}
-      .topbar{padding:8px 10px}
+      .topbar{padding:calc(6px + env(safe-area-inset-top)) 10px 6px}
+      .bubble-wrap{max-width:94%}
+      .welcome h3{font-size:26px}
+      .input-shell textarea{font-size:16.5px}
     }
 
     /* ===================== LOGIN / CONTA ===================== */
@@ -1017,8 +1107,8 @@
                 <path d="M19 15l.8 1.8 1.8.8-1.8.8L19 20.2l-.8-1.8-1.8-.8 1.8-.8.8-1.8Z"/>
               </svg>
             </div>
-            <h3>Sistema pronto.</h3>
-            <p>Inicie uma transmissão com sua IA. Pergunte, peça código, automatize tarefas ou explore ideias — tudo pelo seu Termux.</p>
+            <h3>Como posso ajudar?</h3>
+            <p>Escreva abaixo ou toque em uma ideia. Posso conversar, criar código, organizar arquivos e executar tarefas no seu Termux.</p>
             <div class="suggestions">
               <button class="suggestion" data-prompt="O que você consegue fazer aqui no Termux? Me dê exemplos práticos."><span class="k">Boot</span><span class="t">O que você consegue fazer no Termux?</span></button>
               <button class="suggestion" data-prompt="Crie um script em Python para organizar minha pasta de downloads por tipo de arquivo e teste."><span class="k">Code</span><span class="t">Criar script Python para organizar downloads</span></button>
@@ -1047,16 +1137,18 @@
             </button>
             <input type="file" id="fileInput" multiple hidden
               accept="image/png,image/jpeg,image/gif,image/webp,.txt,.md,.markdown,.py,.js,.ts,.jsx,.tsx,.json,.csv,.tsv,.log,.html,.htm,.css,.scss,.yml,.yaml,.sh,.bash,.xml,.ini,.cfg,.conf,.toml,.sql,.c,.h,.cpp,.hpp,.java,.kt,.go,.rs,.rb,.php,.lua,.swift,.dart,.vue,.svelte" />
-            <textarea id="input" rows="1" placeholder="Digite sua mensagem..." aria-label="Mensagem"></textarea>
-            <button class="attach-btn mic-btn" id="micBtn" type="button" title="Ditar mensagem" aria-label="Ditar mensagem" aria-pressed="false" hidden>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>
-            </button>
-            <button class="attach-btn voice-btn" id="voiceModeBtn" type="button" title="Modo voz: eu falo e ouço você" aria-label="Ativar modo voz" aria-pressed="false" hidden>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M17 9a4 4 0 0 1 0 6M19.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
-            </button>
-            <button class="send" id="sendBtn" type="button" aria-label="Enviar">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7Z"/></svg>
-            </button>
+            <textarea id="input" rows="1" placeholder="Escreva sua mensagem..." aria-label="Mensagem" enterkeyhint="send" autocomplete="off" spellcheck="true"></textarea>
+            <div class="composer-actions">
+              <button class="attach-btn mic-btn" id="micBtn" type="button" title="Ditar mensagem" aria-label="Ditar mensagem" aria-pressed="false" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>
+              </button>
+              <button class="attach-btn voice-btn" id="voiceModeBtn" type="button" title="Modo voz: eu falo e ouço você" aria-label="Ativar modo voz" aria-pressed="false" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M17 9a4 4 0 0 1 0 6M19.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+              </button>
+              <button class="send" id="sendBtn" type="button" aria-label="Enviar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7Z"/></svg>
+              </button>
+            </div>
           </div>
           <div class="hint"><b>Enter</b> envia • <b>Shift+Enter</b> quebra linha • anexe imagens e arquivos • <b>Modo voz</b> fala e ouve • <b>Ctrl+,</b> configurações</div>
         </div>
@@ -1530,8 +1622,9 @@
       });
     }
     function autoResize() {
+      const max = window.matchMedia('(max-width:680px)').matches ? 150 : 180;
       input.style.height = 'auto';
-      input.style.height = Math.min(input.scrollHeight, 180) + 'px';
+      input.style.height = Math.min(input.scrollHeight, max) + 'px';
     }
     function openLightbox(src) {
       if (!src) return;
