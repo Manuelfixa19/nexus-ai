@@ -1146,6 +1146,7 @@
     .bubble.user{
       padding:11px 14px;border-radius:12px;background:var(--user-bg);
       border:1px solid var(--user-line);color:var(--text);
+      white-space:pre-wrap;overflow-wrap:anywhere;
     }
     .bubble p{margin:0 0 11px}
     .bubble pre{
@@ -1155,6 +1156,13 @@
     .bubble :not(pre)>code{background:var(--accent-soft);border:1px solid var(--line);border-radius:4px;color:var(--accent)}
     .bubble.user :not(pre)>code{background:rgba(66,255,139,.12);border-color:var(--line);color:var(--accent)}
     .bubble ul,.bubble ol{margin-left:20px}
+    .bubble h3,.bubble h4{margin:10px 0 5px;font-size:1em;line-height:1.4;color:var(--text)}
+    .bubble blockquote{margin:9px 0;padding:6px 10px;border-left:2px solid var(--accent);color:var(--muted)}
+    .bubble hr{border:0;border-top:1px solid var(--line-2);margin:12px 0}
+    .bubble .table-wrap{overflow-x:auto;margin:10px 0}
+    .bubble table{border-collapse:collapse;width:100%;font-size:13px}
+    .bubble th,.bubble td{border:1px solid var(--line-2);padding:6px 8px;text-align:left;vertical-align:top}
+    .bubble th{background:var(--accent-soft);font-weight:600}
     .bubble a{color:var(--accent)}
     .actions{gap:14px;margin-top:6px;padding:0}
     .mini{padding:4px 0;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted-2)}
@@ -2231,17 +2239,52 @@ nexus</code>
       let s = escapeHtml(text);
       s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
       s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+      s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
       s = s.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+      s = s.replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>');
       s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      // deixa passar símbolos escapados pelo modelo (\*, \_, etc.) sem o \
+      s = s.replace(/\\([\\`*_{}\[\]()#+\-.!>])/g, '$1');
       return s;
     }
+    function stripToolNoise(text) {
+      let s = String(text || '');
+      // tokens internos de alguns modelos, controles e marcações invisíveis
+      s = s.replace(/<[|｜][^>]{0,120}[|｜]>/g, '');
+      s = s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b\ufeff]/g, '');
+      // JSON de ferramenta (válido ou quebrado) nunca vai para a tela
+      const idx = s.search(/```tool\b|(?:^|\n)\s*\{\s*["']tool["']\s*:/i);
+      if (idx >= 0) {
+        const before = s.slice(0, idx);
+        const fences = (before.match(/```/g) || []).length;
+        const inside = fences % 2 === 1;
+        const fenceAt = before.lastIndexOf('```');
+        const lang = inside ? before.slice(fenceAt + 3).split('\n')[0].trim().toLowerCase() : '';
+        if (!inside) s = before;
+        else if (lang === 'json' || lang === 'tool' || lang === '') s = before.slice(0, fenceAt);
+      }
+      s = s.replace(/```tool[\s\S]*?```/gi, '');
+      // Durante o streaming, esconde um ```tool/```json que ainda está chegando.
+      if ((s.match(/```/g) || []).length % 2 === 1) {
+        const m = s.match(/```([A-Za-z]{0,4})$/);
+        if (m) {
+          const lang = (m[1] || '').toLowerCase();
+          if (!lang || 'tool'.startsWith(lang) || 'json'.startsWith(lang)) {
+            s = s.slice(0, m.index).replace(/\n+$/, '');
+          }
+        }
+      }
+      return s.trim();
+    }
     function renderMarkdown(text) {
-      const parts = String(text || '').split(/```/);
+      const parts = String(stripToolNoise(text) || '').split(/```/);
       let html = '';
       for (let i = 0; i < parts.length; i++) {
         const part = parts[i];
         if (i % 2 === 1) {
           let code = part.replace(/^\n/, '').replace(/\n$/, '');
+          code = code.replace(/^[A-Za-z0-9_+.-]*\n/, '');
           html += '<pre><code>' + escapeHtml(code) + '</code></pre>';
         } else {
           const lines = part.replace(/\r\n/g, '\n').split('\n');
@@ -2253,14 +2296,46 @@ nexus</code>
             if (inUl) { html += '</ul>'; inUl = false; }
             if (inOl) { html += '</ol>'; inOl = false; }
           };
-          for (const line of lines) {
-            const ul = line.match(/^\s*[-*]\s+(.*)$/);
-            const ol = line.match(/^\s*\d+\.\s+(.*)$/);
-            if (ul) {
+          for (let li = 0; li < lines.length; li++) {
+            const line = lines[li];
+            const cells = (raw) => raw.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+            const next = lines[li + 1] || '';
+            const isTable = line.includes('|') && /^\s*\|?\s*:?-{2,}/.test(next) && next.includes('|');
+            const heading = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+            const hr = /^\s*([-*_])\1{2,}\s*$/.test(line);
+            const quote = line.match(/^\s*>\s?(.*)$/);
+            const ul = line.match(/^\s*[-*+]\s+(.*)$/);
+            const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+            if (isTable) {
+              flushPara(); closeLists();
+              let table = '<div class="table-wrap"><table><thead><tr>';
+              table += cells(line).map((c) => '<th>' + formatInline(c) + '</th>').join('');
+              table += '</tr></thead><tbody>';
+              li++; // pula a linha separadora |---|---|
+              while (li + 1 < lines.length && lines[li + 1].includes('|') && lines[li + 1].trim() !== '') {
+                li++;
+                table += '<tr>' + cells(lines[li]).map((c) => '<td>' + formatInline(c) + '</td>').join('') + '</tr>';
+              }
+              html += table + '</tbody></table></div>';
+            } else if (heading) {
+              flushPara(); closeLists();
+              const level = Math.min(6, heading[1].length);
+              const tag = level <= 2 ? 'h3' : 'h4';
+              html += '<' + tag + '>' + formatInline(heading[2]) + '</' + tag + '>';
+            } else if (hr) {
+              flushPara(); closeLists();
+              html += '<hr>';
+            } else if (quote) {
+              flushPara(); closeLists();
+              html += '<blockquote>' + formatInline(quote[1]) + '</blockquote>';
+            } else if (ul) {
               flushPara();
               if (inOl) { html += '</ol>'; inOl = false; }
               if (!inUl) { html += '<ul>'; inUl = true; }
-              html += '<li>' + formatInline(ul[1]) + '</li>';
+              let item = ul[1];
+              const task = item.match(/^\[( |x|X)\]\s+(.*)$/);
+              if (task) item = (task[1].trim() ? '☑ ' : '☐ ') + task[2];
+              html += '<li>' + formatInline(item) + '</li>';
             } else if (ol) {
               flushPara();
               if (inUl) { html += '</ul>'; inUl = false; }
@@ -2720,7 +2795,7 @@ nexus</code>
       if (content || !(atts && atts.length)) wrap.appendChild(bubble);
       if (role === 'assistant') {
         decorateCode(bubble);
-        addAssistantActions(wrap, () => content);
+        addAssistantActions(wrap, () => stripToolNoise(content));
       }
 
       if (role === 'user') { row.appendChild(wrap); row.appendChild(avatar); }

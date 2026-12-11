@@ -220,6 +220,75 @@ def test_stream_tool():
     assert any(e.get("type") == "done" for e in events), events[-3:]
 
 
+def test_stream_bad_tool():
+    """JSON de ferramenta quebrado não pode aparecer como símbolos no chat."""
+    sys.path.insert(0, str(ROOT))
+    import web.server as srv
+
+    class FakeResponse:
+        def close(self):
+            pass
+
+    responses = [
+        ['Vou criar o arquivo.\n{"tool":"write","path":"a.txt","content":"oi"'],
+        ["Pronto, criei o arquivo."],
+    ]
+    old_open = srv._open_stream
+    old_iter = srv._iter_model_stream
+    old_exec = srv.execute_agent_tool
+    srv._open_stream = lambda *a, **k: FakeResponse()
+
+    def fake_iter(_response, _state):
+        return iter(responses.pop(0))
+
+    srv._iter_model_stream = fake_iter
+    executed = []
+    srv.execute_agent_tool = lambda tool, _settings: executed.append(tool) or "erro: JSON quebrado"
+    try:
+        messages = [{"role": "user", "content": "crie a.txt"}]
+        settings = {"tools": "full", "model": "fake", "max_tokens": 100, "temperature": 0}
+        events = list(srv.stream_chat(messages, settings, "fake", "key"))
+    finally:
+        srv._open_stream = old_open
+        srv._iter_model_stream = old_iter
+        srv.execute_agent_tool = old_exec
+
+    shown = "".join(e.get("text", "") for e in events if e.get("type") == "delta")
+    done = [e for e in events if e.get("type") == "done"]
+    shown += done[-1].get("reply", "") if done else ""
+    assert "Vou criar" in shown, shown
+    assert '"tool"' not in shown and "{" not in shown, shown
+    assert not executed, "JSON quebrado não deveria executar ferramenta"
+
+    # Tokens internos de modelo e caracteres de controle somem.
+    limpo = srv.clean_assistant_text("Oi <|endoftext|> <｜tool▁call｜> tudo bem?\x00")
+    assert limpo.split() == ["Oi", "tudo", "bem?"], repr(limpo)
+    # JSON de ferramenta válido também não aparece, mas o texto antes dele sim.
+    limpo = srv.clean_assistant_text('Vou criar.\n```tool\n{"tool":"mkdir","path":"x"}\n```')
+    assert limpo == "Vou criar.", repr(limpo)
+    # Um exemplo dentro de ```python é conteúdo, não chamada de ferramenta.
+    exemplo = '```python\n{"tool":"exemplo"}\n```'
+    assert srv.clean_assistant_text(exemplo) == exemplo, repr(srv.clean_assistant_text(exemplo))
+
+    # ```json com uma chamada de ferramenta é lixo; bloco ```python não.
+    assert srv.clean_assistant_text('Oi.\n```json\n{"tool":"ls"}\n```') == "Oi.", "fence json"
+    # Durante o streaming, um ```tool pela metade não pode piscar na tela.
+    assert srv.clean_assistant_text("Vou criar.\n```to") == "Vou criar."
+    # Bloco de código completo continua igual.
+    completo = '```python\nprint(1)\n```'
+    assert srv.clean_assistant_text(completo) == completo
+
+    # Erros da OpenRouter viram frase limpa, nunca JSON com símbolos.
+    erro = srv.friendly_api_error(
+        429,
+        '{"error":{"message":"Provider returned error","code":429,'
+        '"metadata":{"raw":"rate-limited upstream"}}}',
+    )
+    assert "ocupado" in erro and "{" not in erro and '"' not in erro, erro
+    erro = srv.friendly_api_error(401, '{"error":{"message":"No auth"}}')
+    assert "recusou a chave" in erro and "{" not in erro, erro
+
+
 def test_account_settings_isolation():
     """Cada conta deve ter suas próprias preferências de IA (sem vazar)."""
     sys.path.insert(0, str(ROOT))
@@ -406,7 +475,7 @@ def test_html():
         'id="attachBtn"', 'id="fileInput"', 'id="attachStrip"', "addFiles", "attachments",
         'id="convList"', 'id="drawerConvList"', 'id="historyBtn"', 'id="historyDrawer"',
         'id="jumpBottom"', 'id="lightbox"', 'id="surpriseBtn"', "/api/chat/stream",
-        "streamReply", "initChat", "SpeechRecognition",
+        "streamReply", "initChat", "SpeechRecognition", "stripToolNoise", "blockquote",
         'id="workdirInput"', 'id="allowStorage"', 'id="envDesc"', "[hidden]",
         'id="voiceModeBtn"', 'id="locChips"', 'id="capList"', 'id="fullAccessBtn"',
         "speechSynthesis", "SpeechSynthesisUtterance", "voiceMode",
@@ -546,9 +615,24 @@ def test_server():
         saved = requests.post(BASE + "/api/settings", json=payload, timeout=10).json()
         assert saved["ok"] and saved["settings"]["temperature"] == 0.3
 
+        def chat_post(path, message, timeout=180, tries=3):
+            """Repete quando o provedor gratuito está temporariamente ocupado."""
+            last = None
+            for attempt in range(tries):
+                last = requests.post(
+                    BASE + path, json={"message": message, "history": []}, timeout=timeout
+                )
+                if last.status_code == 200:
+                    return last
+                if "ocupado ou limitado" in last.text and attempt < tries - 1:
+                    time.sleep(6)
+                    continue
+                return last
+            return last
+
         # chat sem ferramentas
         requests.post(BASE + "/api/settings", json=dict(payload, tools="off"), timeout=10)
-        r = requests.post(BASE + "/api/chat", json={"message": "Responda apenas: ok", "history": []}, timeout=120)
+        r = chat_post("/api/chat", "Responda apenas: ok", timeout=120)
         if r.status_code != 200:
             raise AssertionError("chat (off) falhou: " + r.text[:500])
         data = r.json()
@@ -556,21 +640,29 @@ def test_server():
         assert data["steps"] == [], "não deveria usar ferramentas"
 
         # chat em streaming (SSE)
-        r = requests.post(
-            BASE + "/api/chat/stream",
-            json={"message": "Responda apenas: streaming ok", "history": []},
-            stream=True, timeout=120,
-        )
-        assert r.status_code == 200, "stream falhou: " + r.text[:400]
         events = []
-        for line in r.iter_lines(decode_unicode=True):
-            if not line or not line.startswith("data:"):
+        for attempt in range(3):
+            r = requests.post(
+                BASE + "/api/chat/stream",
+                json={"message": "Responda apenas: streaming ok", "history": []},
+                stream=True, timeout=120,
+            )
+            assert r.status_code == 200, "stream falhou: " + r.text[:400]
+            events = []
+            for line in r.iter_lines(decode_unicode=True):
+                if not line or not line.startswith("data:"):
+                    continue
+                try:
+                    events.append(json.loads(line[5:].strip()))
+                except Exception:
+                    pass
+            r.close()
+            if any(e.get("type") == "delta" for e in events) or attempt == 2:
+                break
+            if any("ocupado ou limitado" in str(e.get("error", "")) for e in events):
+                time.sleep(6)
                 continue
-            try:
-                events.append(json.loads(line[5:].strip()))
-            except Exception:
-                pass
-        r.close()
+            break
         assert any(e.get("type") == "delta" for e in events), f"sem deltas no stream: {events[:5]}"
         done = [e for e in events if e.get("type") == "done"]
         assert done and done[-1].get("reply", "").strip(), f"sem evento done: {events[-3:]}"
@@ -578,9 +670,9 @@ def test_server():
 
         # chat com ferramentas de leitura
         requests.post(BASE + "/api/settings", json=dict(payload, tools="read"), timeout=10)
-        r = requests.post(
-            BASE + "/api/chat",
-            json={"message": "Liste os arquivos do diretório atual usando a ferramenta ls e depois responda.", "history": []},
+        r = chat_post(
+            "/api/chat",
+            "Liste os arquivos do diretório atual usando a ferramenta ls e depois responda.",
             timeout=180,
         )
         if r.status_code != 200:
@@ -719,6 +811,7 @@ def main():
     check("ferramentas (write/read/edit/grep/find/cp/mv/rm)", test_tools)
     check("pasta base do celular (/sdcard)", test_bridge_storage)
     check("ferramenta depois de texto (streaming)", test_stream_tool)
+    check("JSON de ferramenta quebrado não aparece", test_stream_bad_tool)
     check("configurações separadas por conta", test_account_settings_isolation)
     check("integrações da conta (GitHub/Vercel)", test_integrations)
     check("interface (HTML/JS)", test_html)

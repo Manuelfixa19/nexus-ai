@@ -1657,11 +1657,7 @@ def test_model():
         )
         elapsed = round(time.time() - started, 2)
         if r.status_code != 200:
-            detail = r.text[:400]
-            try:
-                detail = r.json().get("error", {}).get("message", detail)
-            except Exception:
-                pass
+            detail = friendly_api_error(r.status_code, r.text)
             return jsonify({"ok": False, "model": model, "latency": elapsed, "error": detail})
 
         r.encoding = "utf-8"
@@ -1925,12 +1921,145 @@ def _stream_decision(s: str) -> str:
 
 
 _TOOL_START = re.compile(r"```tool\b|\{\s*[\"']tool[\"']\s*:", re.IGNORECASE)
+_DISPLAY_TOOL_START = re.compile(
+    r"```tool\b|(?:^|\n)\s*\{\s*[\"']tool[\"']\s*:", re.IGNORECASE
+)
+_SPECIAL_TOKEN = re.compile(r"<[｜|][^>]{0,120}[｜|]>")
+_CONTROL_CHARS = re.compile(r"[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]")
+_FENCE_BLOCK = re.compile(r"```([A-Za-z0-9_+.-]*)\n?(.*?)(?:```|\Z)", re.DOTALL)
+_PARTIAL_FENCE = re.compile(r"```([A-Za-z]{0,4})$")
+
+
+def _trim_partial_fence(text: str) -> str:
+    """Durante o streaming, esconde um ```tool/```json que ainda está chegando."""
+    if text.count("```") % 2 == 0:
+        return text
+    m = _PARTIAL_FENCE.search(text)
+    if not m:
+        return text
+    lang = m.group(1).lower()
+    if lang and not ("tool".startswith(lang) or "json".startswith(lang)):
+        return text
+    return text[:m.start()].rstrip("\n")
+
+
+def _tool_fence_span(text: str):
+    """Intervalo de um bloco de código que é, de fato, uma chamada de ferramenta."""
+    for m in _FENCE_BLOCK.finditer(text):
+        lang = (m.group(1) or "").strip().lower()
+        body = m.group(2).strip()
+        if lang == "tool":
+            return m.start(), m.end()
+        try:
+            obj = json.loads(body)
+        except Exception:
+            obj = None
+        # Só ```tool, ```json ou ``` puro são chamadas de ferramenta.
+        # ```python com um JSON de exemplo é conteúdo legítimo.
+        if lang not in {"json", "tool", ""}:
+            continue
+        if isinstance(obj, dict) and "tool" in obj:
+            return m.start(), m.end()
+        aberto = m.group(0).count("```") == 1
+        if aberto and lang in {"json", "tool", ""} and body.startswith("{"):
+            return m.start(), m.end()
+    return None
+
+
+def clean_assistant_text(text: str) -> str:
+    """Tira da tela lixo de ferramenta/token, sem tocar no que é resposta.
+
+    Alguns modelos vazam tokens internos (`<|...|>`) ou um JSON de ferramenta
+    quebrado. Isso não pode aparecer no chat. Um bloco ```python com um JSON
+    de exemplo continua sendo conteúdo legítimo.
+    """
+    text = str(text or "")
+    text = _SPECIAL_TOKEN.sub("", text)
+    text = text.replace("\ufeff", "").replace("\u200b", "")
+    text = _CONTROL_CHARS.sub("", text)
+    span = _tool_fence_span(text)
+    if span:
+        text = text[:span[0]]
+    else:
+        match = _DISPLAY_TOOL_START.search(text)
+        # JSON dentro de um bloco de código legítimo (ex.: ```python) fica.
+        if match and text[:match.start()].count("```") % 2 == 0:
+            text = text[:match.start()]
+    text = re.sub(r"```tool\b.*?```", "", text, flags=re.IGNORECASE | re.DOTALL)
+    return _trim_partial_fence(text).strip()
 
 
 def _tool_start_index(text: str) -> int:
     """Posição onde começa uma possível chamada de ferramenta no texto."""
     match = _TOOL_START.search(text)
     return match.start() if match else -1
+
+
+def friendly_api_error(status: int, body: str) -> str:
+    """Transforma erro da OpenRouter em uma frase limpa (sem JSON na tela)."""
+    message = ""
+    try:
+        data = json.loads(body or "{}")
+        err = data.get("error") if isinstance(data, dict) else None
+        if isinstance(err, dict):
+            message = str(err.get("message") or err.get("code") or "").strip()
+            meta = err.get("metadata")
+            if isinstance(meta, dict):
+                raw = str(meta.get("raw") or "").lower()
+                if "overload" in raw or "rate" in raw:
+                    message = ""
+        elif isinstance(err, str):
+            message = err.strip()
+    except Exception:
+        message = ""
+
+    if status == 401 or status == 403:
+        return "A OpenRouter recusou a chave desta conta. Confira a chave em Configurações → Conta."
+    if status == 402:
+        return "A conta OpenRouter está sem créditos para este modelo."
+    if status == 404:
+        return "O modelo escolhido não está disponível. Escolha outro em Configurações → IA."
+    if status == 429:
+        return (
+            "O provedor do modelo está ocupado ou limitado agora. "
+            "Tente de novo em instantes ou escolha outro modelo em Configurações → IA."
+        )
+    if status >= 500:
+        return "O provedor do modelo falhou. Tente de novo em instantes ou escolha outro modelo."
+    if message:
+        # Nunca devolve JSON bruto; limita e remove chaves/aspas de estrutura.
+        message = re.sub(r"[\r\n]+", " ", message)[:220]
+        return message
+    return f"A OpenRouter respondeu {status}. Tente de novo em instantes."
+
+
+_RETRY_STATUS = {429, 500, 502, 503, 504}
+
+
+def _post_chat(payload, headers, stream: bool, timeout):
+    """Chama a OpenRouter tentando de novo quando o provedor está ocupado.
+
+    Os provedores gratuitos às vezes respondem 429/503 por alguns segundos.
+    Sem isso, a pessoa via um erro no meio da conversa sem motivo.
+    """
+    last = (0, "")
+    for attempt in range(3):
+        r = requests.post(
+            f"{BASE_URL}/chat/completions",
+            headers=headers,
+            json=payload,
+            stream=stream,
+            timeout=timeout,
+        )
+        if r.status_code == 200:
+            r.encoding = "utf-8"
+            return r
+        last = (r.status_code, r.text)
+        r.close()
+        if r.status_code not in _RETRY_STATUS or attempt == 2:
+            break
+        time.sleep(1.2 * (attempt + 1))
+    raise RuntimeError(friendly_api_error(*last))
 
 
 def _open_stream(messages, settings, model, key):
@@ -1948,22 +2077,7 @@ def _open_stream(messages, settings, model, key):
         "X-Title": "NEXUS AI",
         "Accept": "text/event-stream",
     }
-    r = requests.post(
-        f"{BASE_URL}/chat/completions",
-        headers=headers,
-        json=payload,
-        stream=True,
-        timeout=(15, 300),
-    )
-    if r.status_code != 200:
-        detail = r.text[:700]
-        try:
-            detail = r.json().get("error", {}).get("message", detail)
-        except Exception:
-            pass
-        r.close()
-        raise RuntimeError(f"Erro API ({r.status_code}): {detail}")
-    r.encoding = "utf-8"
+    r = _post_chat(payload, headers, stream=True, timeout=(15, 300))
     return r
 
 
@@ -1991,6 +2105,9 @@ def _iter_model_stream(response, state):
             state["reasoning"] = True
         text = delta.get("content")
         if text:
+            text = _SPECIAL_TOKEN.sub("", str(text))
+            if not text:
+                continue
             state["content"] = True
             yield text
 
@@ -2099,9 +2216,12 @@ def stream_chat(messages, settings, model, key):
             })
             continue
 
-        if not started:
-            yield {"type": "delta", "text": full}
-        yield {"type": "done", "reply": full, "steps": steps}
+        visible = clean_assistant_text(full)
+        if not started and visible:
+            yield {"type": "delta", "text": visible}
+        if not visible:
+            visible = "(não consegui montar a resposta; tente de novo)"
+        yield {"type": "done", "reply": visible, "steps": steps}
         return
 
     msg = "(parei após várias etapas de ferramenta; peça para continuar se quiser)"
@@ -2138,7 +2258,11 @@ def chat_stream():
         role = m.get("role")
         content = m.get("content")
         if role in {"user", "assistant"} and isinstance(content, str) and content.strip():
-            messages.append({"role": role, "content": content.strip()})
+            content = content.strip()
+            if role == "assistant":
+                content = clean_assistant_text(content)
+            if content:
+                messages.append({"role": role, "content": content})
     messages.append({"role": "user", "content": build_user_content(user_message, images, texts)})
 
     model = settings["model"]
@@ -2191,7 +2315,11 @@ def chat():
         role = m.get("role")
         content = m.get("content")
         if role in {"user", "assistant"} and isinstance(content, str) and content.strip():
-            messages.append({"role": role, "content": content.strip()})
+            content = content.strip()
+            if role == "assistant":
+                content = clean_assistant_text(content)
+            if content:
+                messages.append({"role": role, "content": content})
     messages.append({"role": "user", "content": build_user_content(user_message, images, texts)})
 
     model = settings["model"]
@@ -2209,10 +2337,7 @@ def chat():
             "HTTP-Referer": "http://localhost:8080",
             "X-Title": "NEXUS AI",
         }
-        r = requests.post(f"{BASE_URL}/chat/completions", headers=headers, json=payload, timeout=120)
-        if r.status_code != 200:
-            raise RuntimeError(f"Erro API ({r.status_code}): {r.text[:700]}")
-        r.encoding = "utf-8"
+        r = _post_chat(payload, headers, stream=False, timeout=120)
         body = r.json()
         message = (body.get("choices") or [{}])[0].get("message") or {}
         content = (message.get("content") or "").strip()
@@ -2234,6 +2359,7 @@ def chat():
             steps = []
         else:
             reply, steps = agent_loop(messages, ask, execute, max_steps=6)
+        reply = clean_assistant_text(reply) or "(não consegui montar a resposta; tente de novo)"
         return jsonify({
             "reply": reply,
             "model": model,
