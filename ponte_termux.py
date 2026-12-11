@@ -15,8 +15,8 @@ Requisitos:
     pip install websocket-client requests
 
 Segurança: a ponte só aceita pedidos do site que apresentar o token correto.
-Quem tiver o token e a chave do dono consegue agir no aparelho. Mantenha o
-arquivo ~/.nexus-ponte.env privado (chmod 600).
+Quem tiver o token da conta consegue agir no aparelho enquanto a ponte estiver
+ligada. Mantenha o arquivo ~/.nexus-ponte.env privado (chmod 600).
 """
 from __future__ import annotations
 
@@ -124,7 +124,7 @@ def hello_payload(base: Path) -> dict:
 
 def run_tool(agent, call: dict, base: Path) -> str:
     """Executa uma ferramenta localmente, sem confirmação (a IA foi acionada
-    pelo dono no site). O modo leitura/escrita já é decidido no servidor."""
+    pela pessoa no site). O modo leitura/escrita já é decidido no servidor."""
     tool = str(call.get("tool") or "").strip().lower()
     args = {k: v for k, v in call.items() if k not in {"id", "type", "tool"}}
     args["tool"] = tool
