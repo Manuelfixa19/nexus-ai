@@ -10,3 +10,10 @@ __pycache__/
 venv/
 node_modules/
 .DS_Store
+
+# APK Android (o jar, keystore e saida de build ficam locais)
+apk/android34.jar
+apk/build/
+apk/*.keystore
+apk/*.apk
+apk/*.idsig
