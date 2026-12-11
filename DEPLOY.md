@@ -152,7 +152,7 @@ A ponte abre uma conexão de saída (WebSocket) para
 `wss://SEU-SITE.onrender.com/device`; não é preciso abrir porta no roteador.
 No site, **Configurações → Aparelho** mostra o status e permite:
 
-1. escolher **Desligado**, **Leitura** (padrão) ou **Completo**;
+1. escolher **Desligado**, **Leitura** ou **Completo** (padrão);
 2. **Testar conexão**;
 3. **Pedir permissão de armazenamento** (roda `termux-setup-storage` no
    aparelho, via ponte);

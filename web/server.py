@@ -737,13 +737,13 @@ def account_from_device_token(token: str) -> str:
 
 
 def current_device_mode() -> str:
-    """Modo do aparelho. Começa em leitura, que é o padrão seguro."""
+    """Modo do aparelho. O padrão é completo, mas toda escrita pede confirmação."""
     try:
         mode = session.get("device_mode")
     except RuntimeError:
         mode = None
-    mode = str(mode or "read")
-    return mode if mode in {"off", "read", "full"} else "read"
+    mode = str(mode or "full")
+    return mode if mode in {"off", "read", "full"} else "full"
 
 
 def device_active() -> bool:
@@ -873,7 +873,10 @@ def execute_agent_tool(call: dict, settings: dict) -> str:
             args = {k: v for k, v in call.items() if k != "tool"}
             timeout = DEVICE_TIMEOUT if tool == "shell" else 90
             return device_bridge.call(account_id, tool, args, timeout=timeout)
-        return "erro: o acesso ao celular está em modo somente leitura."
+        return (
+            "erro: o acesso ao celular está em modo Leitura. "
+            "Abra Configurações → Aparelho e escolha Completo para criar ou alterar arquivos."
+        )
     if HOSTED and tool in WRITE_TOOLS:
         return (
             "erro: o celular não está conectado, então nada foi criado ou alterado. "

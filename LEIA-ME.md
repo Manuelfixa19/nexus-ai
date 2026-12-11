@@ -192,9 +192,9 @@ Fluxo:
    ```
 
 3. No site, **Configurações → Aparelho** mostra o status. Modos:
-   - **Leitura** (padrão): lista e lê arquivos, bateria, Wi-Fi, clipboard;
-   - **Completo**: também escreve e executa — e **cada comando pede sua
-     confirmação** no site antes de rodar.
+   - **Completo** (padrão): cria, altera e executa — e **cada comando pede sua
+     confirmação** no site antes de rodar;
+   - **Leitura**: só lista e lê arquivos, bateria, Wi-Fi e clipboard.
 4. A pasta base padrão da ponte é `/sdcard`. Se você não disser onde salvar,
    peça para usar `/sdcard/Download` — é onde o gerenciador de arquivos mostra
    os arquivos. Pastas relativas caem no `/sdcard`, não na home do Termux.
