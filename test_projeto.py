@@ -149,6 +149,13 @@ def test_bridge_storage():
             payload = pt.hello_payload(folder)
             assert payload["home"] == str(folder), payload
             assert str(folder) in payload["roots"], payload
+
+            # Criações fora da pasta NEXUS são trazidas para dentro dela.
+            assert pt.output_path("relativo.txt", folder) == "relativo.txt"
+            assert pt.output_path(str(tmp / "Download" / "novo.txt"), folder) == str(folder / "novo.txt")
+            existente = tmp / "Download" / "existente.txt"
+            existente.write_text("x", encoding="utf-8")
+            assert pt.output_path(str(existente), folder) == str(existente)
         finally:
             pt.shared_storage = old_shared
 

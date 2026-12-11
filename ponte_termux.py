@@ -152,12 +152,57 @@ def hello_payload(base: Path) -> dict:
     }
 
 
+def _within(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def output_path(raw, base: Path) -> str:
+    """Mantém criações dentro da pasta da IA, mesmo se o modelo usar /sdcard/Download."""
+    try:
+        path = Path(str(raw)).expanduser()
+    except (TypeError, ValueError):
+        return raw
+    if not path.is_absolute() or _within(path, base):
+        return str(raw)
+    if path.exists():
+        # Já existe fora da pasta: deixa editar/remover como o usuário pediu.
+        return str(raw)
+    for shared in (shared_storage(), Path("/storage/emulated/0"), Path("/sdcard")):
+        if shared is None or not shared.is_dir() or not _within(path, shared):
+            continue
+        try:
+            rel = path.resolve().relative_to(shared.resolve())
+        except (ValueError, OSError):
+            continue
+        parts = rel.parts
+        if len(parts) > 1 and parts[0].lower() in {"download", "downloads"}:
+            rel = Path(*parts[1:])
+        return str(base / rel)
+    return str(raw)
+
+
 def run_tool(agent, call: dict, base: Path) -> str:
     """Executa uma ferramenta localmente, sem confirmação (a IA foi acionada
     pela pessoa no site). O modo leitura/escrita já é decidido no servidor."""
-    tool = str(call.get("tool") or "").strip().lower()
+    tool = agent.normalize(str(call.get("tool") or "").strip().lower())
     args = {k: v for k, v in call.items() if k not in {"id", "type", "tool"}}
     args["tool"] = tool
+    if tool in {"mkdir", "write"}:
+        key = "path" if args.get("path") else ("file_path" if args.get("file_path") else "filename")
+        if args.get(key):
+            fixed = output_path(args[key], base)
+            if fixed != args[key]:
+                log(f"pasta da IA: {args[key]} → {fixed}")
+                args[key] = fixed
+    elif tool in {"cp", "mv"} and args.get("dst"):
+        fixed = output_path(args["dst"], base)
+        if fixed != args["dst"]:
+            log(f"pasta da IA: {args['dst']} → {fixed}")
+            args["dst"] = fixed
     try:
         return agent.run_tool(
             args,
