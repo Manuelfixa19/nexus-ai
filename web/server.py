@@ -243,7 +243,8 @@ def account_workspace() -> Path:
     """Pasta de trabalho da conta. No site hospedado, uma pasta por conta.
 
     Sem isso, todas as contas dividiriam /app/workspace e poderiam ver os
-    arquivos umas das outras.
+    arquivos umas das outras. O nome da pasta é um hash, para não expor a
+    senha da conta na interface.
     """
     base = Path(NEXUS_WORKDIR) if NEXUS_WORKDIR else (ROOT / "workspace")
     if HOSTED:
@@ -251,8 +252,12 @@ def account_workspace() -> Path:
             account_id = str(session.get("nexus_account_id") or "")
         except RuntimeError:
             account_id = ""
-        safe = re.sub(r"[^A-Za-z0-9_-]", "", account_id)[:48] or "anon"
-        base = base / ("conta-" + safe)
+        digest = hmac.new(
+            AUTH_SECRET.encode("utf-8"),
+            ("nexus-workspace:" + account_id).encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()[:16]
+        base = base / ("conta-" + digest)
     try:
         base.mkdir(parents=True, exist_ok=True)
     except OSError:

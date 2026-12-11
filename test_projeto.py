@@ -380,9 +380,14 @@ def test_integrations():
             srv.session["nexus_account_id"] = "111"
             a = srv.effective_workdir(srv.DEFAULT_SETTINGS)
         with srv.app.test_request_context("/"):
+            srv.session["nexus_account_id"] = "111"
+            a2 = srv.effective_workdir(srv.DEFAULT_SETTINGS)
+        with srv.app.test_request_context("/"):
             srv.session["nexus_account_id"] = "222"
             b = srv.effective_workdir(srv.DEFAULT_SETTINGS)
-        assert a != b and a.name == "conta-111" and b.name == "conta-222", (a, b)
+        assert a == a2, "a pasta da mesma conta deve ser estável"
+        assert a != b and a.name.startswith("conta-") and b.name.startswith("conta-"), (a, b)
+        assert "111" not in a.name and "222" not in b.name, "a pasta não pode expor a conta"
         assert a.is_dir() and b.is_dir()
     finally:
         srv.AUTH_ENABLED, srv.HOSTED = old_auth, old_hosted
