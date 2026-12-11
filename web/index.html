@@ -1425,6 +1425,9 @@
     .account-state{font-size:10.5px;color:var(--accent)}
 
     .tool-card{padding:14px 15px;border-radius:10px;border:1px dashed var(--line-2);background:#020503}
+    .integration-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+    .integration-head .desc{font-size:12px}
+    .integration-row .input{width:100%}
     .tool-head{display:flex;align-items:center;gap:9px;margin-bottom:9px;font-size:12.5px}
     .tool-badge{font-family:var(--mono);font-size:10px;padding:3px 7px;border-radius:5px;background:var(--accent-soft);border:1px solid var(--line);color:var(--accent)}
     .tool-desc{margin:0 0 10px;font-size:11px;line-height:1.6;color:var(--muted)}
@@ -1754,7 +1757,7 @@
             </div>
             <p class="tool-desc">A ferramenta valida sua chave OpenRouter, cria a conta, mostra a senha e conecta o celular. No Termux, rode:</p>
             <div class="cmd-row">
-              <code id="toolCommand">curl -fsSL https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/instalar-nexus.sh | bash
+              <code id="toolCommand">curl -fsSL /install.sh | bash
 nexus</code>
               <button class="copy-btn" id="copyToolBtn" type="button" aria-label="Copiar comando">copiar</button>
             </div>
@@ -1785,6 +1788,47 @@ nexus</code>
               </div>
             </div>
           </div>
+
+          <details class="tool-card" id="integrationsBox" style="margin-top:12px">
+            <summary class="tool-head" style="cursor:pointer;list-style:none">
+              <span class="tool-badge">+</span>
+              <b>Integrações (GitHub / Vercel)</b>
+            </summary>
+            <p class="tool-desc" style="margin-top:10px">
+              Opcional. Cada conta usa o <b>próprio</b> token para criar repositório e publicar site.
+              O token fica criptografado apenas nesta sessão e nunca aparece de volta.
+            </p>
+
+            <div class="integration-row">
+              <div class="integration-head">
+                <b>GitHub</b>
+                <span class="desc" id="ghState">Não conectado</span>
+              </div>
+              <input class="input" id="ghToken" type="password" placeholder="Token do GitHub (ghp_… ou github_pat_…)" autocomplete="off" spellcheck="false" />
+              <div class="device-actions">
+                <button class="btn primary" id="ghSaveBtn" type="button">Conectar GitHub</button>
+                <button class="btn" id="ghRemoveBtn" type="button" hidden>Remover</button>
+              </div>
+            </div>
+
+            <div class="integration-row" style="margin-top:14px">
+              <div class="integration-head">
+                <b>Vercel</b>
+                <span class="desc" id="vcState">Não conectado</span>
+              </div>
+              <input class="input" id="vcToken" type="password" placeholder="Token da Vercel" autocomplete="off" spellcheck="false" />
+              <div class="device-actions">
+                <button class="btn primary" id="vcSaveBtn" type="button">Conectar Vercel</button>
+                <button class="btn" id="vcRemoveBtn" type="button" hidden>Remover</button>
+              </div>
+            </div>
+
+            <div class="desc" style="margin-top:10px">
+              GitHub: Settings → Developer settings → Personal access tokens (permissão de repositório).
+              Vercel: Account Settings → Tokens. Sem essas integrações, a IA cria e testa o projeto
+              no aparelho/pasta, mas não publica na internet.
+            </div>
+          </details>
         </section>
 
         <!-- ===================== APARELHO ===================== -->
@@ -2097,6 +2141,14 @@ nexus</code>
     const orKeyRemoveBtn = document.getElementById('orKeyRemoveBtn');
     const orClaimInput = document.getElementById('orClaimInput');
     const orClaimBtn = document.getElementById('orClaimBtn');
+    const ghState = document.getElementById('ghState');
+    const ghToken = document.getElementById('ghToken');
+    const ghSaveBtn = document.getElementById('ghSaveBtn');
+    const ghRemoveBtn = document.getElementById('ghRemoveBtn');
+    const vcState = document.getElementById('vcState');
+    const vcToken = document.getElementById('vcToken');
+    const vcSaveBtn = document.getElementById('vcSaveBtn');
+    const vcRemoveBtn = document.getElementById('vcRemoveBtn');
     const attachStrip = document.getElementById('attachStrip');
     const mainEl = document.querySelector('.main');
     const dropZone = document.getElementById('messages');
@@ -2915,8 +2967,12 @@ nexus</code>
         cfg = data;
         renderDevice(data.device);
         renderKeyAccount(data);
+        renderIntegrations(data.integrations);
         renderEnv(data.env);
         renderCapabilities(data.capabilities);
+        if (toolCommand) {
+          toolCommand.textContent = 'curl -fsSL ' + location.origin + '/install.sh | bash\nnexus';
+        }
         modelPill.textContent = (data.model || 'model').split('/').pop().slice(0, 16);
         modelTag.textContent = 'modelo: ' + (data.model || '—');
         const toolsLabel = data.tools === 'full' ? 'ferramentas completas' : data.tools === 'read' ? 'somente leitura' : 'sem ferramentas';
@@ -3333,6 +3389,68 @@ nexus</code>
         orClaimBtn.disabled = false;
       }
     }
+
+    /* ---------------- integrações da conta (GitHub / Vercel) ---------------- */
+    function renderIntegrations(map) {
+      const data = map || {};
+      const gh = data.github || {};
+      const vc = data.vercel || {};
+      if (ghState) {
+        ghState.textContent = gh.connected
+          ? 'Conectado' + (gh.account ? ' como ' + gh.account : '') + (gh.masked ? ' • ' + gh.masked : '')
+          : 'Não conectado';
+      }
+      if (vcState) {
+        vcState.textContent = vc.connected
+          ? 'Conectado' + (vc.account ? ' como ' + vc.account : '') + (vc.masked ? ' • ' + vc.masked : '')
+          : 'Não conectado';
+      }
+      if (ghRemoveBtn) ghRemoveBtn.hidden = !gh.connected;
+      if (vcRemoveBtn) vcRemoveBtn.hidden = !vc.connected;
+    }
+
+    async function saveIntegration(provider, input, btn, label) {
+      const token = (input && input.value || '').trim();
+      if (!token) { toast('Cole o token do ' + label, true); return; }
+      const old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Validando…';
+      try {
+        const r = await fetch('/api/account/integrations/' + provider, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || 'Não foi possível conectar.');
+        input.value = '';
+        renderIntegrations(data.integrations);
+        toast(label + ' conectado à sua conta');
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = old;
+      }
+    }
+
+    async function removeIntegration(provider, label) {
+      if (!window.confirm('Remover o token do ' + label + ' desta conta?')) return;
+      try {
+        const r = await fetch('/api/account/integrations/' + provider, { method: 'DELETE' });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || 'Não foi possível remover.');
+        renderIntegrations(data.integrations);
+        toast(label + ' removido');
+      } catch (e) {
+        toast(e.message, true);
+      }
+    }
+
+    if (ghSaveBtn) ghSaveBtn.addEventListener('click', () => saveIntegration('github', ghToken, ghSaveBtn, 'GitHub'));
+    if (ghRemoveBtn) ghRemoveBtn.addEventListener('click', () => removeIntegration('github', 'GitHub'));
+    if (vcSaveBtn) vcSaveBtn.addEventListener('click', () => saveIntegration('vercel', vcToken, vcSaveBtn, 'Vercel'));
+    if (vcRemoveBtn) vcRemoveBtn.addEventListener('click', () => removeIntegration('vercel', 'Vercel'));
 
     if (orKeySaveBtn) orKeySaveBtn.addEventListener('click', saveAccountKey);
     if (orKeyRemoveBtn) orKeyRemoveBtn.addEventListener('click', removeAccountKey);

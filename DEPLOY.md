@@ -71,11 +71,11 @@ do Render — a chave não aparece no terminal nem no chat.
 
 | Variável | Padrão | Para que serve |
 |---|---|---|
-| `OPENROUTER_KEY` | — | **Obrigatória.** Sua chave da OpenRouter. |
+| `OPENROUTER_KEY` | — | Opcional. No modo hospedado é **ignorada**: cada conta usa a própria chave. |
 | `OPENROUTER_MODEL` | `deepseek/deepseek-chat` | Modelo inicial (trocável no site). |
 | `NEXUS_HOSTED` | `1` no Dockerfile | Ativa as travas do modo hospedado. |
 | `NEXUS_MAX_TOOLS` | `read` | Teto de ferramentas: `off`, `read` ou `full`. |
-| `NEXUS_WORKDIR` | `/app/workspace` | Pasta sandbox das ferramentas de arquivo. |
+| `NEXUS_WORKDIR` | `/app/workspace` | Pasta base; no modo hospedado cada conta usa `conta-<id>` dentro dela. |
 | `NEXUS_PASSWORD` | vazio | Se definida, exige senha (HTTP Basic) no site inteiro. |
 | `NEXUS_AUTH` | `1` no `render.yaml` | Liga o login por conta (criar conta + senha numérica). |
 | `NEXUS_SECRET` | — | **Obrigatória com o login.** Assina as senhas e as sessões; sem ela, tudo é perdido a cada reinício. |
@@ -84,11 +84,11 @@ do Render — a chave não aparece no terminal nem no chat.
 
 - As ferramentas ficam no máximo em **somente leitura** (`ls`, `read`, `grep`,
   `find`, `fetch`, `info`) — ninguém consegue ligar shell/escrita pelo painel.
-- **Acesso ao armazenamento** fica sempre desligado: os arquivos ficam presos em
-  `/app/workspace`.
+- **Acesso ao armazenamento** fica sempre desligado: os arquivos ficam presos na
+  pasta da conta dentro de `/app/workspace`.
 - O `shell` do agente não roda, então nada de comandos no servidor.
 - O painel de configurações continua funcionando para modelo, temperatura,
-  tokens e prompt (salvos em `settings.json`, efêmero).
+  tokens e prompt (salvos em `settings-accounts.json`, por conta e efêmero).
 
 ## 4b. Login por conta (`NEXUS_AUTH=1`)
 
@@ -126,7 +126,7 @@ no cookie da sessão — sem banco e sem aparecer em logs.
   senha já com a chave conectada:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/instalar-nexus.sh | bash
+curl -fsSL https://nexus-ai-gjbp.onrender.com/install.sh | bash
 nexus
 ```
 
@@ -134,6 +134,20 @@ nexus
   as chaves. Trocar qualquer um dos dois invalida conexões já feitas.
 - Modelo, temperatura, limite de tokens e prompt são salvos **por conta**;
   uma conta não vê nem altera as preferências de outra.
+
+## 4b3. GitHub e Vercel por conta
+
+Opcional. Em **Configurações → Conta → Integrações**, cada pessoa conecta o
+**próprio token**:
+
+- **GitHub** — criar repositório, listar, ler e gravar arquivos na conta dela.
+- **Vercel** — publicar um site na conta dela (pasta da conta ou repositório
+  GitHub do próprio usuário).
+
+O token é validado na hora e guardado criptografado (AES-256-GCM) apenas no
+cookie da sessão. Não vai para disco, log, `settings-accounts.json` ou resposta
+da API. Nenhuma integração usa token, conta ou repositório do dono do site.
+Sem token conectado, a ferramenta devolve erro pedindo para conectar o dela.
 
 ## 4c. Ponte do celular (armazenamento e comandos)
 
@@ -144,7 +158,7 @@ o seu próprio token — não existe mais chave global do dono.
 Fluxo normal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/instalar-nexus.sh | bash
+curl -fsSL https://nexus-ai-gjbp.onrender.com/install.sh | bash
 nexus                    # cria a conta e salva o token da ponte
 nexus --armazenamento    # aceite a permissão de /sdcard no Android (uma vez)
 nexus --celular          # liga a ponte e deixa a janela aberta

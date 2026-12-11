@@ -167,7 +167,7 @@ chave de verdade, cria sua conta no site e entrega a senha já com a chave
 conectada:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/instalar-nexus.sh | bash
+curl -fsSL https://nexus-ai-gjbp.onrender.com/install.sh | bash
 nexus
 ```
 
@@ -178,6 +178,26 @@ As preferências de IA (modelo, temperatura, limite de tokens e prompt) também
 são salvas **por conta**: o que você escolher em **Configurações → IA** não
 muda para as outras pessoas. As conversas ficam no navegador, separadas por
 conta; o servidor não guarda histórico.
+
+## GitHub e Vercel (o token é de cada conta)
+
+Em **Configurações → Conta → Integrações**, cada pessoa pode conectar os
+**próprios tokens** (opcional):
+
+- **GitHub**: criar repositório, listar, ler e gravar arquivos na conta dela.
+- **Vercel**: publicar um site na conta dela. O deploy padrão envia a pasta
+  de trabalho da conta; com `source=github`, publica direto de um repositório
+  do próprio usuário.
+
+O token é validado no ato, fica **criptografado apenas no cookie da sessão**
+e nunca é gravado em disco, log ou devolvido para a tela. Ao sair da conta,
+ele desaparece. Nenhuma ferramenta usa token, repositório, chave ou aparelho
+do dono do site: sem integração conectada, a IA pede para a pessoa conectar a
+dela em vez de tentar outro caminho.
+
+No site hospedado, cada conta também tem a **sua própria pasta de trabalho**
+no servidor (`workspace/conta-<id>`), para uma conta não ver os arquivos da
+outra.
 
 ## Celular no site hospedado (ponte)
 

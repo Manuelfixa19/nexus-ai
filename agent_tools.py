@@ -22,6 +22,7 @@ MAX_FETCH_CHARS = 6000
 
 READ_TOOLS = {"ls", "read", "grep", "find", "fetch", "info"}
 WRITE_TOOLS = {"shell", "write", "edit", "mkdir", "rm", "cp", "mv"}
+EXTERNAL_TOOLS = {"github", "deploy"}
 
 ALIASES = {
     "bash": "shell", "sh": "shell", "exec": "shell", "run": "shell",
@@ -48,6 +49,8 @@ TOOL_SPECS = """- shell: executa um comando no shell. Ex: {"tool":"shell","comma
 - mv: move/renomeia. Ex: {"tool":"mv","src":"./a","dst":"./b"}
 - rm: remove arquivo/pasta. Ex: {"tool":"rm","path":"./velho","recursive":true}
 - fetch: baixa o conteúdo de uma URL (texto). Ex: {"tool":"fetch","url":"https://example.com"}
+- github: usa o GitHub DA CONTA (precisa do token do usuário). Ações: whoami, list_repos, create_repo, list_files, get_file, put_file. Ex: {"tool":"github","action":"create_repo","name":"meu-app","private":true}
+- deploy: publica na Vercel DA CONTA (precisa do token do usuário). Sem source, envia os arquivos da pasta de trabalho; com source=github, publica um repositório do próprio usuário. Ex: {"tool":"deploy","action":"vercel","path":"meu-app","name":"meu-app","prod":false} ou {"tool":"deploy","action":"vercel","source":"github","repo":"usuario/repo","prod":true}
 - info: mostra informações do ambiente. Ex: {"tool":"info"}"""
 
 TOOL_RULES = """Regras:
@@ -56,7 +59,9 @@ TOOL_RULES = """Regras:
 - Ferramentas destrutivas (shell, write, edit, mkdir, rm, cp, mv) podem exigir confirmação do usuário.
 - Prefira caminhos relativos ao diretório atual. Não acesse segredos sem necessidade.
 - Antes de entregar código/comando/alteração, TESTE (sintaxe/execução). Se falhar, corrija e teste de novo.
-- Se algo não puder ser testado, avise claramente o que ficou sem teste."""
+- Se algo não puder ser testado, avise claramente o que ficou sem teste.
+- GitHub e Vercel usam SEMPRE o token da própria conta. Nunca peça, mostre ou invente tokens no chat; se faltar, peça para conectar em Configurações → Conta → Integrações.
+- Para publicar, crie os arquivos na pasta de trabalho atual e chame deploy; o site envia a pasta da conta, nunca arquivos do dono do site."""
 
 
 def extract_tool(text: str):
@@ -145,7 +150,7 @@ def _guard_rm(p: Path, recursive: bool) -> str | None:
     return None
 
 
-def _run_tool_impl(call, *, base_dir=None, confirmer=None, allow_write=True, allow_outside=True) -> str:
+def _run_tool_impl(call, *, base_dir=None, confirmer=None, allow_write=True, allow_outside=True, integrations=None) -> str:
     """Executa uma chamada de ferramenta e devolve o resultado como texto.
 
     confirmer: callable(prompt:str)->bool usado antes de ações destrutivas.
@@ -168,6 +173,15 @@ def _run_tool_impl(call, *, base_dir=None, confirmer=None, allow_write=True, all
 
     if not tool:
         return "erro: ferramenta vazia"
+
+    # Integrações externas (GitHub/Vercel) usam o token da conta, não o sistema
+    # de arquivos. Por isso não entram no bloqueio de escrita do servidor.
+    if tool in EXTERNAL_TOOLS:
+        try:
+            from integrations import run_external_tool
+        except ImportError:
+            return "erro: integrações externas indisponíveis neste ambiente"
+        return run_external_tool(tool, call, integrations or {}, base_dir)
 
     if not allow_write and tool in WRITE_TOOLS:
         return f"erro: a ferramenta '{tool}' está desativada no modo somente leitura"
@@ -481,7 +495,7 @@ def _run_tool_impl(call, *, base_dir=None, confirmer=None, allow_write=True, all
     return f"erro: ferramenta desconhecida: {tool}"
 
 
-def run_tool(call, *, base_dir=None, confirmer=None, allow_write=True, allow_outside=True) -> str:
+def run_tool(call, *, base_dir=None, confirmer=None, allow_write=True, allow_outside=True, integrations=None) -> str:
     """Wrapper público de _run_tool_impl.
 
     Captura PermissionError do bloqueio de armazenamento e devolve como texto,
@@ -494,6 +508,7 @@ def run_tool(call, *, base_dir=None, confirmer=None, allow_write=True, allow_out
             confirmer=confirmer,
             allow_write=allow_write,
             allow_outside=allow_outside,
+            integrations=integrations,
         )
     except PermissionError as e:
         return f"erro: {e}"

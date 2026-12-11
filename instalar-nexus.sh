@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Instalador da ferramenta NEXUS para Termux.
-# Uso: curl -fsSL https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/instalar-nexus.sh | bash
+# Uso: curl -fsSL https://nexus-ai-gjbp.onrender.com/install.sh | bash
 # Depois é só digitar: nexus
 set -e
 
-REPO_RAW="https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main"
+SITE_URL="${NEXUS_SITE_URL:-https://nexus-ai-gjbp.onrender.com}"
+REPO_RAW="${SITE_URL%/}/tools"
 TOOL_DIR="$HOME/.nexus"
 BIN_DIR="${PREFIX:+$PREFIX/bin}"
 [ -n "$BIN_DIR" ] || BIN_DIR="$HOME/.local/bin"

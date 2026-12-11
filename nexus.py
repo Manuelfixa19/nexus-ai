@@ -45,7 +45,7 @@ DEFAULT_SITE = "https://nexus-ai-gjbp.onrender.com"
 OPENROUTER_BASE = os.getenv("NEXUS_OPENROUTER_BASE", "https://openrouter.ai/api/v1").rstrip("/")
 SIGNUP_URL = "https://openrouter.ai/keys"
 KEYS_PAGE = "https://openrouter.ai/keys"
-RAW_BASE = "https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main"
+RAW_BASE = os.getenv("NEXUS_RAW_BASE", "").strip().rstrip("/") or (DEFAULT_SITE.rstrip("/") + "/tools")
 TOOL_DIR = Path(os.getenv("NEXUS_TOOL_DIR") or (Path.home() / ".nexus"))
 BRIDGE_FILE = TOOL_DIR / "ponte_termux.py"
 BRIDGE_ENV = Path.home() / ".nexus-ponte.env"
@@ -315,13 +315,17 @@ def fetch_device_token(site: str, code: str):
         return False, "Não consegui falar com o site NEXUS. Verifique sua internet."
 
 
-def ensure_bridge_file() -> bool:
+def ensure_bridge_file(site: str = "") -> bool:
     """Baixa/atualiza a ponte. Se a rede falhar, usa a versão já salva."""
     TOOL_DIR.mkdir(parents=True, exist_ok=True)
+    if site:
+        url = site.rstrip("/") + "/tools/ponte_termux.py"
+    else:
+        url = PONTE_SCRIPT_URL
     print("Atualizando a ponte do celular…")
     tmp = BRIDGE_FILE.with_suffix(".py.tmp")
     try:
-        urllib.request.urlretrieve(PONTE_SCRIPT_URL, tmp)
+        urllib.request.urlretrieve(url, tmp)
         tmp.replace(BRIDGE_FILE)
         return True
     except Exception as e:
@@ -569,7 +573,7 @@ def cmd_celular(site: str, force: bool = False) -> int:
         # Atualiza a pasta base mesmo quando o token já existia.
         write_bridge_env(token, url)
 
-    if not ensure_bridge_file():
+    if not ensure_bridge_file(site):
         return 1
     if not ensure_bridge_deps():
         return 1

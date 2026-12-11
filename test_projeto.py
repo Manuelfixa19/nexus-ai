@@ -5,6 +5,7 @@ Uso: python3 test_projeto.py
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
@@ -47,7 +48,7 @@ def skip(name, reason):
 
 
 def test_compile():
-    for f in ["agent_tools.py", "chat.py", "ponte_termux.py", "nexus.py", "web/server.py"]:
+    for f in ["agent_tools.py", "integrations.py", "chat.py", "ponte_termux.py", "nexus.py", "web/server.py"]:
         subprocess.run([sys.executable, "-m", "py_compile", f], cwd=ROOT, check=True)
 
 
@@ -256,6 +257,139 @@ def test_account_settings_isolation():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_integrations():
+    """GitHub/Vercel usam o token da conta; nada vaza e a pasta é por conta."""
+    sys.path.insert(0, str(ROOT))
+    import web.server as srv
+    import integrations as it
+
+    class FakeResp:
+        def __init__(self, status=200, data=None, headers=None):
+            self.status_code = status
+            self._data = data if data is not None else {}
+            self.headers = headers or {}
+            self.text = json.dumps(self._data)
+
+        def json(self):
+            return self._data
+
+    class FakeRequests:
+        def __init__(self, handler):
+            self.handler = handler
+            self.calls = []
+
+        def request(self, method, url, headers=None, json=None, timeout=None):
+            self.calls.append({"method": method, "url": url, "headers": headers or {}, "json": json})
+            return self.handler(method, url, headers or {}, json or {})
+
+    old_requests = it.requests
+    tmp = Path(tempfile.mkdtemp(prefix="nexus_integra_"))
+    try:
+        def gh_handler(method, url, headers, payload):
+            assert headers.get("Authorization") == "Bearer tok-gh", headers
+            if url.endswith("/user") and method == "GET":
+                return FakeResp(200, {"login": "alice", "name": "Alice", "public_repos": 2},
+                                {"x-oauth-scopes": "repo"})
+            if url.endswith("/user/repos") and method == "POST":
+                return FakeResp(201, {"full_name": "alice/site", "html_url": "https://github.com/alice/site",
+                                      "default_branch": "main"})
+            if "/contents/" in url and method == "GET":
+                return FakeResp(200, {"sha": "abc123", "type": "file"})
+            if "/contents/" in url and method == "PUT":
+                assert payload.get("sha") == "abc123", payload
+                assert base64.b64decode(payload["content"]).decode() == "oi"
+                return FakeResp(200, {"commit": {"sha": "deadbeef" * 5},
+                                      "content": {"html_url": "https://github.com/alice/site/blob/main/a.txt"}})
+            return FakeResp(404, {"message": "not found"})
+
+        fake = FakeRequests(gh_handler)
+        it.requests = fake
+
+        info = it.verify_github("tok-gh")
+        assert info["login"] == "alice"
+        assert "tok-gh" not in json.dumps(info), "token não pode voltar para a interface"
+
+        msg = it.github_action("tok-gh", {"action": "create_repo", "name": "site", "private": True})
+        assert "alice/site" in msg, msg
+        created = [c for c in fake.calls if c["method"] == "POST"][-1]["json"]
+        assert created["name"] == "site" and created["private"] is True
+
+        msg = it.github_action(
+            "tok-gh",
+            {"action": "put_file", "repo": "alice/site", "path": "a.txt", "content": "oi"},
+        )
+        assert "ok:" in msg and "deadbee" in msg, msg
+
+        # Deploy: envia só arquivos da conta, ignora node_modules e bloqueia ..
+        site = tmp / "site"
+        (site / "node_modules").mkdir(parents=True)
+        (site / "node_modules" / "x.js").write_text("lixo")
+        (site / "index.html").write_text("<h1>oi</h1>")
+        files = it.collect_files(tmp, "site")
+        assert [f["file"] for f in files] == ["index.html"], files
+        try:
+            it.collect_files(tmp, "../fora")
+            raise AssertionError("deveria bloquear caminho fora da pasta")
+        except it.IntegrationError as e:
+            assert "dentro da pasta" in str(e), e
+
+        def vc_handler(method, url, headers, payload):
+            assert headers.get("Authorization") == "Bearer tok-vc", headers
+            if method == "POST" and url.endswith("/v13/deployments"):
+                assert payload["name"] == "site", payload
+                assert [f["file"] for f in payload["files"]] == ["index.html"], payload["files"]
+                return FakeResp(201, {"url": "site.vercel.app", "inspectorUrl": "https://vercel.com/x"})
+            return FakeResp(404, {})
+
+        fake.handler = vc_handler
+        msg = it.deploy_action("tok-vc", {"action": "vercel", "path": "site"}, tmp)
+        assert "site.vercel.app" in msg and "1 arquivo" in msg, msg
+
+        # Sem integração conectada, a ferramenta orienta e não usa nada do dono.
+        msg = it.run_external_tool("github", {"action": "whoami"}, {}, tmp)
+        assert msg.startswith("erro:") and "Configurações" in msg, msg
+        msg = it.run_external_tool("deploy", {"action": "vercel"}, {}, tmp)
+        assert msg.startswith("erro:") and "Configurações" in msg, msg
+    finally:
+        it.requests = old_requests
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # Cofre: token fica só na sessão criptografada e a máscara não revela o token.
+    old_auth, old_hosted = srv.AUTH_ENABLED, srv.HOSTED
+    old_wd = srv.NEXUS_WORKDIR
+    ws = Path(tempfile.mkdtemp(prefix="nexus_ws_"))
+    try:
+        srv.AUTH_ENABLED = True
+        srv.HOSTED = True
+        srv.NEXUS_WORKDIR = str(ws)
+        with srv.app.test_request_context("/"):
+            srv.session["nexus_account_id"] = "111"
+            srv.set_integration("github", "ghp_segredo1234", {"login": "alice"})
+            assert srv.get_integration_token("github") == "ghp_segredo1234"
+            payload = srv.integrations_payload()
+            assert payload["github"]["connected"] is True
+            assert payload["github"]["account"] == "alice"
+            assert "ghp_segredo" not in json.dumps(payload), "token não pode aparecer"
+            assert srv.current_integrations() == {"github": "ghp_segredo1234"}
+        with srv.app.test_request_context("/"):
+            srv.session["nexus_account_id"] = "222"
+            assert srv.get_integration_token("github") == "", "outra conta viu o token"
+            assert srv.current_integrations() == {}
+        # Pastas de trabalho separadas por conta no site hospedado.
+        with srv.app.test_request_context("/"):
+            srv.session["nexus_account_id"] = "111"
+            a = srv.effective_workdir(srv.DEFAULT_SETTINGS)
+        with srv.app.test_request_context("/"):
+            srv.session["nexus_account_id"] = "222"
+            b = srv.effective_workdir(srv.DEFAULT_SETTINGS)
+        assert a != b and a.name == "conta-111" and b.name == "conta-222", (a, b)
+        assert a.is_dir() and b.is_dir()
+    finally:
+        srv.AUTH_ENABLED, srv.HOSTED = old_auth, old_hosted
+        srv.NEXUS_WORKDIR = old_wd
+        shutil.rmtree(ws, ignore_errors=True)
+
+
 def test_html():
     html = (ROOT / "web" / "index.html").read_text()
     for needle in [
@@ -282,8 +416,12 @@ def test_html():
         "/api/device/setup", "/api/device/status", "/api/device/mode",
         "/api/device/storage", "/api/device/confirm", "nexus --celular",
         "nexus --armazenamento", "openConfirm(",
+        # integrações da própria conta
+        'id="integrationsBox"', 'id="ghToken"', 'id="vcToken"',
+        'id="ghSaveBtn"', 'id="vcSaveBtn"', "/api/account/integrations",
     ]:
         assert needle in html, f"faltando {needle}"
+    assert "Manuelfixa19" not in html, "interface não deve expor o repositório do dono"
     assert html.count("<script>") == html.count("</script>") == 2
 
     # nenhum id duplicado (quebra os getElementById)
@@ -372,10 +510,23 @@ def test_server():
         r = requests.get(BASE + "/", timeout=10)
         assert r.status_code == 200 and "NEXUS AI" in r.text
 
+        # Instalador e ferramentas são servidos pelo próprio site, sem expor
+        # o repositório do dono.
+        r = requests.get(BASE + "/install.sh", timeout=10)
+        assert r.status_code == 200 and "__NEXUS_SITE__" not in r.text
+        assert "raw.githubusercontent.com" not in r.text and "Manuelfixa19" not in r.text
+        assert BASE in r.text, r.text[:200]
+        r = requests.get(BASE + "/tools/nexus.py", timeout=10)
+        assert r.status_code == 200 and "ponte_termux.py" in r.text
+        r = requests.get(BASE + "/tools/qualquer.py", timeout=10)
+        assert r.status_code == 404
+
         cfg = requests.get(BASE + "/api/config", timeout=10).json()
         assert cfg["hasKey"] is True, "OPENROUTER_KEY ausente"
         assert cfg["model"], "modelo vazio"
         assert cfg["tools"] in {"off", "read", "full"}
+        assert "integrations" in cfg and set(cfg["integrations"]) == {"github", "vercel"}
+        assert cfg["integrations"]["github"]["connected"] is False
         assert "workdir" in cfg and "allowStorage" in cfg and "env" in cfg
         caps = cfg.get("capabilities") or {}
         assert "locations" in caps and any(l.get("key") == "project" for l in caps["locations"])
@@ -564,6 +715,7 @@ def main():
     check("pasta base do celular (/sdcard)", test_bridge_storage)
     check("ferramenta depois de texto (streaming)", test_stream_tool)
     check("configurações separadas por conta", test_account_settings_isolation)
+    check("integrações da conta (GitHub/Vercel)", test_integrations)
     check("interface (HTML/JS)", test_html)
     check("ponte do celular (token + confirmação)", test_device_bridge)
     check("servidor + API + agente", test_server)

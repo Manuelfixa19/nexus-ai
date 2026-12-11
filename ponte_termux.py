@@ -36,9 +36,8 @@ DEFAULT_URL = "wss://nexus-ai-gjbp.onrender.com/device"
 ENV_FILE = Path.home() / ".nexus-ponte.env"
 CACHE_DIR = Path.home() / ".nexus-ponte"
 CACHE_FILE = CACHE_DIR / "agent_tools.py"
-AGENT_TOOLS_URL = (
-    "https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/agent_tools.py"
-)
+DEFAULT_SITE = "https://nexus-ai-gjbp.onrender.com"
+AGENT_TOOLS_URL = DEFAULT_SITE + "/tools/agent_tools.py"
 APP_FOLDER = "NEXUS"
 HEARTBEAT = 10            # segundos entre pings
 RECV_TIMEOUT = 5          # timeout do recv (dispara o ping)
@@ -71,15 +70,16 @@ def load_env() -> dict:
     return data
 
 
-def load_agent_tools():
-    """Importa agent_tools.py do repositório ou baixa uma cópia."""
+def load_agent_tools(site: str = ""):
+    """Importa agent_tools.py do site ou usa uma cópia já salva."""
     here = Path(__file__).resolve().parent
     candidates = [here / "agent_tools.py", Path.home() / "ai-termux" / "agent_tools.py", CACHE_FILE]
     path = next((p for p in candidates if p.is_file()), None)
     if path is None:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        log("baixando agent_tools.py do GitHub...")
-        with urllib.request.urlopen(AGENT_TOOLS_URL, timeout=30) as r:
+        url = (site.rstrip("/") + "/tools/agent_tools.py") if site else AGENT_TOOLS_URL
+        log("baixando agent_tools.py do site...")
+        with urllib.request.urlopen(url, timeout=30) as r:
             CACHE_FILE.write_bytes(r.read())
         path = CACHE_FILE
     spec = importlib.util.spec_from_file_location("agent_tools", path)
@@ -386,7 +386,10 @@ def main() -> int:
     if not base.is_absolute() or not base.is_dir():
         base = default_base()
 
-    agent = load_agent_tools()
+    site_http = ""
+    if args.url.startswith(("ws://", "wss://")):
+        site_http = ("https://" if args.url.startswith("wss://") else "http://") + args.url.split("://", 1)[1].split("/", 1)[0]
+    agent = load_agent_tools(site_http)
 
     if args.check:
         return check(agent, base)

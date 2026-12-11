@@ -40,7 +40,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import agent_tools  # noqa: E402
+import integrations as external_integrations  # noqa: E402
 from agent_tools import (  # noqa: E402
+    EXTERNAL_TOOLS,
     READ_TOOLS,
     TOOL_RULES,
     TOOL_SPECS,
@@ -102,6 +104,9 @@ _KEY_MATERIAL = (
 CLAIM_TTL = timedelta(days=30)
 SESSION_KEY = "nexus_or_key"
 SESSION_KEY_INFO = "nexus_or_key_info"
+SESSION_INTEGRATIONS = "nexus_integrations"
+SESSION_INTEGRATIONS_INFO = "nexus_integrations_info"
+INTEGRATION_PROVIDERS = {"github": "GitHub", "vercel": "Vercel"}
 
 if HOSTED and OWNER_KEY:
     print(
@@ -234,8 +239,31 @@ def ensure_hosted_workdir() -> None:
             pass
 
 
+def account_workspace() -> Path:
+    """Pasta de trabalho da conta. No site hospedado, uma pasta por conta.
+
+    Sem isso, todas as contas dividiriam /app/workspace e poderiam ver os
+    arquivos umas das outras.
+    """
+    base = Path(NEXUS_WORKDIR) if NEXUS_WORKDIR else (ROOT / "workspace")
+    if HOSTED:
+        try:
+            account_id = str(session.get("nexus_account_id") or "")
+        except RuntimeError:
+            account_id = ""
+        safe = re.sub(r"[^A-Za-z0-9_-]", "", account_id)[:48] or "anon"
+        base = base / ("conta-" + safe)
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return base
+
+
 def effective_workdir(settings: dict) -> Path:
     """Pasta de trabalho efetiva das ferramentas (fallback: raiz do projeto)."""
+    if HOSTED:
+        return account_workspace()
     wd = (settings.get("workdir") or "").strip()
     if wd:
         p = Path(wd).expanduser()
@@ -614,6 +642,72 @@ def current_key_info() -> dict:
     return info if isinstance(info, dict) else {}
 
 
+# --------------------------------------------------------------------------- #
+# Integrações externas (GitHub/Vercel) por conta
+#
+# O token é criptografado e fica somente no cookie de sessão da própria conta.
+# Não vai para disco, não vai para log e nunca volta para o navegador.
+# --------------------------------------------------------------------------- #
+def _integration_store() -> dict:
+    store = session.get(SESSION_INTEGRATIONS)
+    return store if isinstance(store, dict) else {}
+
+
+def get_integration_token(provider: str) -> str:
+    token = _integration_store().get(provider)
+    return _decrypt_text(str(token)) if token else ""
+
+
+def current_integrations() -> dict:
+    return {
+        provider: get_integration_token(provider)
+        for provider in INTEGRATION_PROVIDERS
+        if get_integration_token(provider)
+    }
+
+
+def current_integrations_info() -> dict:
+    info = session.get(SESSION_INTEGRATIONS_INFO)
+    return info if isinstance(info, dict) else {}
+
+
+def set_integration(provider: str, token: str, info: dict | None = None) -> None:
+    if provider not in INTEGRATION_PROVIDERS:
+        raise ValueError("integração desconhecida")
+    store = dict(_integration_store())
+    store[provider] = _encrypt_text(token)
+    session[SESSION_INTEGRATIONS] = store
+    infos = dict(current_integrations_info())
+    infos[provider] = info or {}
+    session[SESSION_INTEGRATIONS_INFO] = infos
+
+
+def delete_integration(provider: str) -> None:
+    store = dict(_integration_store())
+    store.pop(provider, None)
+    session[SESSION_INTEGRATIONS] = store
+    infos = dict(current_integrations_info())
+    infos.pop(provider, None)
+    session[SESSION_INTEGRATIONS_INFO] = infos
+
+
+def integrations_payload() -> dict:
+    infos = current_integrations_info()
+    out = {}
+    for provider, label in INTEGRATION_PROVIDERS.items():
+        token = get_integration_token(provider)
+        info = infos.get(provider) if isinstance(infos.get(provider), dict) else {}
+        out[provider] = {
+            "label": label,
+            "connected": bool(token),
+            "masked": external_integrations.mask_token(token) if token else "",
+            "account": str(info.get("login") or ""),
+            "name": str(info.get("name") or ""),
+            "scopes": str(info.get("scopes") or ""),
+        }
+    return out
+
+
 def _client_ip() -> str:
     forwarded = request.headers.get("X-Forwarded-For", "")
     if forwarded:
@@ -949,6 +1043,20 @@ def bridge_url() -> str:
 def execute_agent_tool(call: dict, settings: dict) -> str:
     """Roteia ferramentas para o celular da conta ou para o sandbox do servidor."""
     tool = normalize((call or {}).get("tool"))
+
+    # GitHub/Vercel são serviços externos: usam o token da conta e rodam no
+    # servidor mesmo quando o celular está conectado. Nunca usam conta do dono.
+    if tool in EXTERNAL_TOOLS:
+        if settings.get("tools") == "off":
+            return "erro: as ferramentas estão desligadas nas configurações."
+        return run_tool(
+            call,
+            base_dir=effective_workdir(settings),
+            allow_write=True,
+            allow_outside=False,
+            integrations=current_integrations(),
+        )
+
     account_id = device_account_id()
     if settings.get("device_override"):
         if not device_bridge.connected(account_id):
@@ -1023,6 +1131,30 @@ def _require_password():
 @app.get("/")
 def index():
     return send_from_directory(str(ROOT / "web"), "index.html")
+
+
+@app.get("/install.sh")
+def install_script():
+    """Instalador servido pelo próprio site (sem expor o repositório do dono)."""
+    path = ROOT / "instalar-nexus.sh"
+    try:
+        script = path.read_text(encoding="utf-8")
+    except OSError:
+        return Response("Instalador indisponível.", status=404, mimetype="text/plain")
+    site = request.url_root.rstrip("/")
+    script = script.replace("__NEXUS_SITE__", site).replace(
+        "https://nexus-ai-gjbp.onrender.com", site
+    )
+    return Response(script, mimetype="text/x-shellscript")
+
+
+@app.get("/tools/<name>")
+def tool_file(name: str):
+    """Entrega nexus.py e a ponte pelo próprio site."""
+    allowed = {"nexus.py", "ponte_termux.py", "agent_tools.py"}
+    if name not in allowed:
+        return Response("Arquivo não encontrado.", status=404, mimetype="text/plain")
+    return send_from_directory(str(ROOT), name, mimetype="text/x-python")
 
 
 @app.get("/api/health")
@@ -1131,6 +1263,40 @@ def account_key_delete():
     session.pop(SESSION_KEY, None)
     session.pop(SESSION_KEY_INFO, None)
     return jsonify({"ok": True, "hasKey": False, "keyMasked": "", "keyInfo": {}})
+
+
+@app.get("/api/account/integrations")
+def account_integrations_get():
+    return jsonify({"ok": True, "integrations": integrations_payload()})
+
+
+@app.post("/api/account/integrations/<provider>")
+def account_integration_set(provider):
+    provider = str(provider or "").strip().lower()
+    if provider not in INTEGRATION_PROVIDERS:
+        return jsonify({"error": "Integração desconhecida."}), 404
+    data = request.get_json(silent=True) or {}
+    token = str(data.get("token") or "").strip()
+    if not token or len(token) > 500:
+        return jsonify({"error": "Cole o token da integração."}), 400
+    try:
+        info = external_integrations.verify(provider, token)
+    except external_integrations.IntegrationError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception:
+        return jsonify({"error": "Não consegui validar o token agora."}), 502
+    session.permanent = True
+    set_integration(provider, token, info)
+    return jsonify({"ok": True, "integrations": integrations_payload()})
+
+
+@app.delete("/api/account/integrations/<provider>")
+def account_integration_delete(provider):
+    provider = str(provider or "").strip().lower()
+    if provider not in INTEGRATION_PROVIDERS:
+        return jsonify({"error": "Integração desconhecida."}), 404
+    delete_integration(provider)
+    return jsonify({"ok": True, "integrations": integrations_payload()})
 
 
 @app.post("/api/account/key/import")
@@ -1367,6 +1533,7 @@ def config():
         "env": environment_info(data),
         "capabilities": detect_capabilities(),
         "device": device_public_status(),
+        "integrations": integrations_payload(),
         "toolSpecs": TOOL_SPECS if data["tools"] != "off" else "",
     })
 
@@ -1565,6 +1732,29 @@ def build_system_prompt(settings: dict) -> str:
             "```tool\n{\"tool\":\"ls\",\"path\":\".\"}\n```\n\n"
             "Ferramentas disponíveis:\n" + TOOL_SPECS + "\n\n" + TOOL_RULES
         )
+        integrations = current_integrations()
+        if integrations:
+            prompt += "\n\nINTEGRAÇÕES DESTA CONTA (cada token pertence só a ela):\n"
+            if integrations.get("github"):
+                who = (current_integrations_info().get("github") or {})
+                login = who.get("login") or "conta do usuário"
+                prompt += f"- GitHub conectado como {login}: pode criar repositório e gravar arquivos.\n"
+            if integrations.get("vercel"):
+                prompt += (
+                    "- Vercel conectada: pode publicar com a ferramenta deploy. "
+                    "Sem source=github, o deploy envia os arquivos da pasta de trabalho da conta. "
+                    "Com source=github e repo, publica direto de um repositório do próprio usuário.\n"
+                )
+            prompt += (
+                "Nunca mostre, peça ou invente tokens. Se uma integração não estiver "
+                "conectada, peça para abrir Configurações → Conta → Integrações.\n"
+            )
+        else:
+            prompt += (
+                "\n\nPara criar repositório ou publicar um site, o usuário precisa conectar "
+                "o PRÓPRIO token em Configurações → Conta → Integrações (GitHub e/ou Vercel). "
+                "Nunca use tokens, contas ou repositórios do dono do site.\n"
+            )
         if on_phone:
             prompt += (
                 "\n\nREGRAS DO CELULAR (têm prioridade sobre as regras gerais):\n"
@@ -1582,6 +1772,9 @@ def build_system_prompt(settings: dict) -> str:
                 "- Só diga que criou/alterou algo depois de ver 'ok:' na saída da ferramenta. "
                 "Informe o caminho absoluto real que apareceu na saída.\n"
                 "- Se a ferramenta devolver 'erro:', mostre o erro e não invente que deu certo.\n"
+                "- GitHub e Vercel rodam no site, não no celular. Para publicar um projeto que "
+                "está no celular, envie os arquivos ao GitHub com a ferramenta github e use "
+                "deploy com source=github; ou crie o projeto na pasta de trabalho do site.\n"
             )
         else:
             prompt += (
