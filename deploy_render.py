@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 API = "https://api.render.com/v1"
 SERVICE_NAME = os.getenv("SERVICE_NAME", "nexus-ai")
-REPO_URL = "https://github.com/Manuelfixa19/nexus-ai"
+REPO_URL = "https://github.com/yaskprojeto/nexus-ai"
 BRANCH = "main"
 REGION = os.getenv("RENDER_REGION", "oregon")
 

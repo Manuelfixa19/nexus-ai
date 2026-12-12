@@ -50,11 +50,11 @@ Isso libera o acesso as pastas Download e /sdcard.
 PASSO 3 - BAIXAR O INSTALADOR
 ------------------------------------------------------------
 Link direto do instalador:
-https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/INSTALAR-OPENCODE.sh
+https://raw.githubusercontent.com/yaskprojeto/nexus-ai/main/INSTALAR-OPENCODE.sh
 
 Baixe direto pelo Termux com:
 
-curl -L "https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/INSTALAR-OPENCODE.sh" -o ~/storage/downloads/INSTALAR-OPENCODE.sh
+curl -L "https://raw.githubusercontent.com/yaskprojeto/nexus-ai/main/INSTALAR-OPENCODE.sh" -o ~/storage/downloads/INSTALAR-OPENCODE.sh
 
 Se preferir, abra o link no navegador e salve o arquivo na pasta
 Download. Se recebeu por WhatsApp, Telegram ou Drive, salve em

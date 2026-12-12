@@ -495,7 +495,7 @@ def test_html():
         'id="ghSaveBtn"', 'id="vcSaveBtn"', "/api/account/integrations",
     ]:
         assert needle in html, f"faltando {needle}"
-    assert "Manuelfixa19" not in html, "interface não deve expor o repositório do dono"
+    assert "yaskprojeto" not in html, "interface não deve expor o repositório do dono"
     assert html.count("<script>") == html.count("</script>") == 2
 
     # nenhum id duplicado (quebra os getElementById)
@@ -588,7 +588,7 @@ def test_server():
         # o repositório do dono.
         r = requests.get(BASE + "/install.sh", timeout=10)
         assert r.status_code == 200 and "__NEXUS_SITE__" not in r.text
-        assert "raw.githubusercontent.com" not in r.text and "Manuelfixa19" not in r.text
+        assert "raw.githubusercontent.com" not in r.text and "yaskprojeto" not in r.text
         assert BASE in r.text, r.text[:200]
         r = requests.get(BASE + "/tools/nexus.py", timeout=10)
         assert r.status_code == 200 and "ponte_termux.py" in r.text
