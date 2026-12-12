@@ -1,0 +1,234 @@
+============================================================
+  OPEN YASK IA - TUTORIAL DE INSTALACAO NO TERMUX
+============================================================
+Versao do tutorial: 1.0
+Sistema: Android + Termux
+Tempo estimado: 5 a 15 minutos
+Espaco necessario: cerca de 600 MB livres
+
+O QUE E O OPEN YASK IA?
+------------------------------------------------------------
+O Open Yask IA prepara o OpenCode dentro do Termux, usando um
+Debian isolado (proot-distro). Depois de instalar, voce pode abrir
+a ferramenta pelo terminal ou pelo navegador do celular.
+
+CHECKLIST RAPIDO
+------------------------------------------------------------
+1. pkg update -y && pkg upgrade -y
+2. termux-setup-storage
+3. bash ~/storage/downloads/INSTALAR-OPENCODE.sh
+4. opencode
+5. ponte
+
+ANTES DE COMECAR
+------------------------------------------------------------
+- Instale o Termux pelo F-Droid ou pelo GitHub.
+  NAO use a versao antiga da Play Store.
+- Tenha internet funcionando.
+- Deixe pelo menos 600 MB livres no celular.
+- Nao rode o instalador como root.
+- Mantenha o Termux aberto durante a instalacao.
+
+PASSO 1 - ATUALIZAR O TERMUX
+------------------------------------------------------------
+Abra o Termux e digite:
+
+pkg update -y
+pkg upgrade -y
+
+Se aparecer alguma pergunta, digite y e aperte Enter.
+
+PASSO 2 - LIBERAR O ARMAZENAMENTO
+------------------------------------------------------------
+Digite:
+
+termux-setup-storage
+
+O Android vai pedir permissao. Toque em Permitir.
+Isso libera o acesso as pastas Download e /sdcard.
+
+PASSO 3 - BAIXAR O INSTALADOR
+------------------------------------------------------------
+Link direto do instalador:
+https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/INSTALAR-OPENCODE.sh
+
+Baixe direto pelo Termux com:
+
+curl -L "https://raw.githubusercontent.com/Manuelfixa19/nexus-ai/main/INSTALAR-OPENCODE.sh" -o ~/storage/downloads/INSTALAR-OPENCODE.sh
+
+Se preferir, abra o link no navegador e salve o arquivo na pasta
+Download. Se recebeu por WhatsApp, Telegram ou Drive, salve em
+Download.
+
+Confira se o arquivo esta no lugar certo:
+
+ls -l ~/storage/downloads/INSTALAR-OPENCODE.sh
+
+Se aparecer o nome do arquivo, esta certo.
+Se aparecer "No such file or directory", o arquivo nao esta em
+Download ou o nome esta diferente.
+
+Se o download falhar, confira a internet e tente de novo.
+
+PASSO 4 - RODAR O INSTALADOR
+------------------------------------------------------------
+Digite:
+
+bash ~/storage/downloads/INSTALAR-OPENCODE.sh
+
+O instalador vai:
+- instalar o proot e o proot-distro;
+- baixar e instalar o Debian;
+- baixar o OpenCode;
+- conferir o checksum do download;
+- criar os atalhos opencode e ponte.
+
+Na primeira vez, o download do Debian pode demorar.
+Nao feche o Termux e nao bloqueie a tela durante a instalacao.
+
+Se o Android estiver fechando o Termux, desative a otimizacao de
+bateria para o Termux nas configuracoes do celular.
+
+PASSO 5 - ABRIR O OPEN YASK IA NO TERMINAL
+------------------------------------------------------------
+Depois que terminar, digite:
+
+opencode
+
+O banner do Open Yask IA aparece e o OpenCode abre em seguida.
+
+Para abrir direto em uma pasta do celular:
+
+opencode /sdcard/Download
+
+Para abrir na pasta Home do Termux:
+
+opencode ~
+
+PASSO 6 - ABRIR NO NAVEGADOR (PONTE)
+------------------------------------------------------------
+Para ligar o servidor e abrir no navegador:
+
+ponte
+
+Comandos da ponte:
+
+ponte status    mostra o endereco do servidor
+ponte pair      gera um link novo de acesso (5 minutos)
+ponte stop      desliga o servidor
+ponte update    atualiza o OpenCode
+ponte           liga o servidor de novo
+
+Se o navegador nao abrir sozinho, copie o link que aparecer no
+terminal e cole no navegador do celular.
+
+PRIMEIRO USO
+------------------------------------------------------------
+Na primeira vez, escolha o modelo e o provedor que voce quer usar.
+
+Se nenhum modelo aparecer, digite:
+
+opencode auth login
+
+Se for usar a OpenRouter, cole a sua chave quando pedir.
+Nunca compartilhe a sua chave com outras pessoas.
+
+INSTALAR O APP NEXUS PONTE (OPCIONAL)
+------------------------------------------------------------
+O app deixa a interface do OpenCode em uma janela nativa no
+celular.
+
+1. Copie o arquivo NEXUS-PONTE.apk para a pasta Download.
+2. Abra o APK no celular e confirme a instalacao.
+3. Se voce tiver o arquivo NEXUS-PONTE.txt, importe pelo app.
+4. Se o app pedir o endereco e a senha, use os dados mostrados
+   pelo comando:
+
+ponte status
+
+O app so funciona no mesmo celular onde o Termux esta rodando.
+
+ATUALIZAR
+------------------------------------------------------------
+Para atualizar o OpenCode:
+
+ponte update
+
+Para baixar a versao mais nova pelo instalador:
+
+bash ~/storage/downloads/INSTALAR-OPENCODE.sh --update
+
+PROBLEMAS COMUNS
+------------------------------------------------------------
+1) "No such file or directory"
+   O arquivo nao esta em Download. Confira com:
+   ls ~/storage/downloads/
+
+2) "Permission denied"
+   Rode novamente usando bash:
+   bash ~/storage/downloads/INSTALAR-OPENCODE.sh
+
+3) "pkg: command not found"
+   Voce nao esta no Termux. Abra o app Termux e tente de novo.
+
+4) "proot-distro: command not found"
+   Digite:
+   pkg install proot-distro
+
+5) "Nao consegui ligar" ao usar ponte
+   Veja o log:
+   cat ~/.ponte.log
+   Depois tente:
+   ponte stop
+   ponte
+
+6) O Android fecha o Termux
+   Desative a otimizacao de bateria para o Termux.
+   Se tiver o Termux:API instalado, use:
+   termux-wake-lock
+
+7) O OpenCode nao mostra modelos
+   Digite:
+   opencode auth login
+
+8) Falta de espaco
+   Libere pelo menos 600 MB e rode o instalador de novo.
+
+9) A pasta /sdcard nao aparece
+   Rode:
+   termux-setup-storage
+   Depois abra o Termux de novo.
+
+RECOMEÇAR DO ZERO (OPCIONAL)
+------------------------------------------------------------
+Isso apaga o Debian e o OpenCode instalados dentro dele:
+
+proot-distro remove debian
+bash ~/storage/downloads/INSTALAR-OPENCODE.sh
+
+Depois e so abrir de novo com:
+
+opencode
+
+DESINSTALAR (OPCIONAL)
+------------------------------------------------------------
+Remova os atalhos:
+
+rm -f $PREFIX/bin/opencode $PREFIX/bin/ponte
+
+Remova o Debian e o que esta dentro dele:
+
+proot-distro remove debian
+
+DICAS DE SEGURANCA
+------------------------------------------------------------
+- Nao compartilhe sua chave da OpenRouter.
+- Nao rode o Termux como root.
+- Use apenas arquivos e links em que voce confia.
+- O modo com ferramentas completas pode alterar arquivos e
+  executar comandos. Use com consciencia.
+
+FIM
+------------------------------------------------------------
+Open Yask IA - assistente de IA no seu Termux.
+Criado por Yask.
